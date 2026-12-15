@@ -1,0 +1,7 @@
+import {readConfig} from './config.js';
+import {createPool} from './store.js';
+import {normalizeStudentPhones} from './phoneMaintenance.js';
+const config=readConfig(),pool=createPool(config);
+try{console.log(JSON.stringify(await normalizeStudentPhones({pool,config,apply:process.argv.includes('--apply')})));}
+catch{console.error('Phone normalization rolled back. Check the administrative connection and school settings.');process.exitCode=1;}
+finally{await pool.end();}

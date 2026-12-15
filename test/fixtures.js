@@ -1,0 +1,30 @@
+import {PGlite} from '@electric-sql/pglite';
+import {readFile} from 'node:fs/promises';
+import {randomBytes} from 'node:crypto';
+import {readConfig} from '../dist/config.js';
+import {createStore} from '../dist/store.js';
+import {createIdentity} from '../dist/studentIdentity.js';
+import {createCloud} from '../dist/cloud.js';
+import {createApp} from '../dist/app.js';
+export const school='11111111-1111-4111-8111-111111111111',otherSchool='22222222-2222-4222-8222-222222222222';
+export const studentA='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',studentB='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+export const phone='+12079460018';
+export const env={NODE_ENV:'production',SSO_PUBLIC_URL:'https://sso.technikh.com',SUPABASE_URL:'https://synthetic.supabase.co',SCHOOL_ID:school,PHONE_DEFAULT_COUNTRY:'US',SESSION_ENCRYPTION_KEY:randomBytes(32).toString('base64'),DATABASE_URL:'postgresql://unused',DATABASE_SSL:'true',TRUST_PROXY_HOPS:'1'};
+export async function fixture(overrides={}){
+ const db=new PGlite();
+ await db.exec(`create role anon;create role authenticated;
+ create table public.schools(id uuid primary key);
+ create table public.students(id uuid not null unique,school_id uuid not null references public.schools(id),admission_number text primary key,name text not null,phone text,status text not null default 'active',unique(school_id,admission_number));
+ alter table public.students enable row level security;
+ revoke all on public.students from public,anon,authenticated;
+ create function public.choice_student_identity(text,text) returns jsonb language sql as $$select '{}'::jsonb$$;
+ grant execute on function public.choice_student_identity(text,text) to anon,authenticated;
+ `);
+ await db.query('insert into public.schools values($1),($2)',[school,otherSchool]);
+ await db.query('insert into public.students(id,school_id,admission_number,name,phone) values($1,$2,$3,$4,$5),($6,$2,$7,$8,$5)',[studentA,school,'00123','Synthetic A',phone,studentB,'00124','Synthetic B']);
+ for(const name of ['001_sessions.sql','002_student_identity.sql','003_slide_studio_uuid_cloud.sql'])await db.exec(await readFile(new URL(`../sql/${name}`,import.meta.url),'utf8'));
+ await db.query('update public.students set phone_e164=$1',[phone]);
+ const config=readConfig({...env,...overrides}),store=createStore(db),identity=createIdentity({pool:db,config}),cloud=createCloud({pool:db,config});
+ return {db,config,store,identity,cloud,app:createApp({config,store,identity,cloud}),close:()=>db.close()};
+}
+export const document={schemaVersion:1,assets:[],presentation:{title:'Synthetic deck',slides:[{id:'s1',elements:[],notes:'Private reminder'}]}};

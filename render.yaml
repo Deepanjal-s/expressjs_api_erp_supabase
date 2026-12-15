@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: technikh-student-sso
+    runtime: node
+    plan: free
+    rootDir: student-sso-backend
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run start:production
+    healthCheckPath: /healthz
+    domains:
+      - sso.technikh.com
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NODE_VERSION
+        value: 24
+      - key: NODE_ENV
+        value: production
+      - key: SSO_PUBLIC_URL
+        value: https://sso.technikh.com
+      - key: ALLOWED_ORIGINS
+        value: https://slidestudio.technikh.com,https://htmlstudio.technikh.com,https://sheetstudio.technikh.com
+      - key: DATABASE_SSL
+        value: "true"
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SCHOOL_ID
+        sync: false
+      - key: PHONE_DEFAULT_COUNTRY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_ENCRYPTION_KEY
+        sync: false
+      - key: HTMLSTUDIO_RPC
+        sync: false
+      - key: SHEETSTUDIO_RPC
+        sync: false
