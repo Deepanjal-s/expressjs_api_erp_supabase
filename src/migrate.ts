@@ -2,7 +2,10 @@ import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {readConfig} from './config.js';
 import {createPool} from './store.js';
-const pool=createPool(readConfig());
+// Admin tool: always one database per run (the .env DATABASE_URL), even when the server uses SCHOOLS_FILE.
+// Run it once per school database, and once with --sessions-only on the central session database.
+const pool=createPool(readConfig({...process.env,SCHOOLS_FILE:''}));
+const sessionsOnly=process.argv.includes('--sessions-only');
 const client=await pool.connect();
 try{
   await client.query('begin');
@@ -10,7 +13,7 @@ try{
   await client.query('create schema if not exists student_sso_private');
   await client.query('revoke all on schema student_sso_private from public,anon,authenticated');
   await client.query('create table if not exists student_sso_private.schema_migrations(name text primary key,checksum text not null)');
-  for(const name of ['001_sessions.sql','002_student_identity.sql','003_slide_studio_uuid_cloud.sql','004_html_studio_uuid_cloud.sql']){
+  for(const name of sessionsOnly?['001_sessions.sql']:['001_sessions.sql','002_student_identity.sql','003_slide_studio_uuid_cloud.sql','004_html_studio_uuid_cloud.sql']){
     const sql=await readFile(new URL(`../sql/${name}`,import.meta.url),'utf8'),checksum=createHash('sha256').update(sql).digest('hex');
     const {rows}=await client.query('select checksum from student_sso_private.schema_migrations where name=$1',[name]);
     if(rows.length){if(rows[0].checksum!==checksum)throw new Error('Migration checksum changed.');continue;}

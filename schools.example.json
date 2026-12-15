@@ -1,0 +1,18 @@
+{
+  "schools": [
+    {
+      "name": "Example School One",
+      "supabaseUrl": "https://YOUR_FIRST_PROJECT.supabase.co",
+      "schoolId": "REPLACE_WITH_SCHOOL_UUID",
+      "phoneCountry": "IN",
+      "databaseUrl": "postgresql://technikh_sso_runtime.YOUR_FIRST_PROJECT:RUNTIME_PASSWORD@HOST:5432/postgres"
+    },
+    {
+      "name": "Example School Two",
+      "supabaseUrl": "https://YOUR_SECOND_PROJECT.supabase.co",
+      "schoolId": "REPLACE_WITH_SCHOOL_UUID",
+      "phoneCountry": "IN",
+      "databaseUrl": "postgresql://technikh_sso_runtime.YOUR_SECOND_PROJECT:RUNTIME_PASSWORD@HOST:5432/postgres"
+    }
+  ]
+}
