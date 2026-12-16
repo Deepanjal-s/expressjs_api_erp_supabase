@@ -98,10 +98,17 @@ test('cloud saves go to the signed-in student’s own school database and cannot
   assert.equal((await f.dbs[beta.key].query('select count(*)::int as n from public.slide_studio_presentations')).rows[0].n,0);
   assert.deepEqual((await auth(f,'/api/apps/slidestudio/action',b,{action:'list'})).body.data,[]);
   assert.equal((await auth(f,'/api/apps/slidestudio/action',b,{action:'load',payload:{id}})).status,404);
-  const shared=await auth(f,'/api/apps/slidestudio/share',a,{action:'share',id});assert.equal(shared.status,200);assert.equal(shared.body.data.school,alpha.key);
-  const read=school=>req(f,'post','/api/shared/slidestudio/read').send({id,token:shared.body.data.share_token,...(school?{school}:{})});
-  assert.equal((await read(alpha.key)).status,200);assert.equal((await read(beta.key)).status,404);
-  assert.equal((await read()).status,400);assert.equal((await read('evil.supabase.co')).status,400);
+  // Share links carry the school PIN: making one needs the student's own school PIN.
+  const share=pin=>auth(f,'/api/apps/slidestudio/share',a,{action:'share',id,...(pin===undefined?{}:{pin})});
+  assert.equal((await share()).body.error.code,'PIN_REQUIRED');
+  const mismatch=await share(beta.pin);assert.equal(mismatch.status,400);assert.equal(mismatch.body.error.code,'SCHOOL_PIN_MISMATCH');
+  assert.equal((await share('9999')).body.error.code,'SCHOOL_PIN_REJECTED');
+  const shared=await share(alpha.pin);assert.equal(shared.status,200);assert.equal('school' in shared.body.data,false);
+  const read=pin=>req(f,'post','/api/shared/slidestudio/read').send({id,token:shared.body.data.share_token,...(pin?{pin}:{})});
+  assert.equal((await read(alpha.pin)).status,200);assert.equal((await read(beta.pin)).status,404);
+  assert.equal((await read()).body.error.code,'PIN_REQUIRED');assert.equal((await read('9999')).body.error.code,'SCHOOL_PIN_REJECTED');
+  assert.equal((await auth(f,'/api/apps/slidestudio/share',a,{action:'unshare',id})).status,200,'unshare needs no PIN');
+  assert.equal((await read(alpha.pin)).status,404,'unshared link stops working');
  }finally{await f.close();}
 });
 
@@ -136,9 +143,11 @@ test('a session stops working when its school is removed from the schools file',
  }finally{await f.close();}
 });
 
-test('client adapter sends the PIN and share school only when given',async()=>{
+test('client adapter sends the PIN only when given',async()=>{
  const {createStudentSso}=await import('../client/student-sso.js');const bodies=[];
  const client=createStudentSso({appId:'htmlstudio',baseUrl:'http://localhost:3001',fetcher:async(url,init)=>{bodies.push(JSON.parse(init.body||'{}'));return Response.json({data:{},student:{name:'S'},accountKey:'k',csrfToken:'c',expiresAt:Date.now()+60000});}});
- await client.login('00123',alpha.phone);await client.login('00123',alpha.phone,alpha.pin);await client.readShared(id,id);await client.readShared(id,id,alpha.key);
- assert.equal('pin' in bodies[0],false);assert.equal(bodies[1].pin,alpha.pin);assert.equal('school' in bodies[2],false);assert.equal(bodies[3].school,alpha.key);
+ await client.login('00123',alpha.phone);await client.login('00123',alpha.phone,alpha.pin);await client.readShared(id,id);await client.readShared(id,id,alpha.pin);
+ assert.equal('pin' in bodies[0],false);assert.equal(bodies[1].pin,alpha.pin);assert.equal('pin' in bodies[2],false);assert.equal(bodies[3].pin,alpha.pin);
+ await client.restore();await client.share('share',id);await client.share('share',id,alpha.pin);
+ assert.equal('pin' in bodies[5],false);assert.equal(bodies[6].pin,alpha.pin);assert.equal('school' in bodies[6],false);
 });

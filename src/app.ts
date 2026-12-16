@@ -77,13 +77,16 @@ export function createApp({config,store,identity,cloud,schools,pins}:{config:Con
   });
   app.post('/api/apps/slidestudio/share',authenticate,csrf,cloudLimit,express.json({limit:'4kb'}),async(req,res)=>{
     const {action,id}=req.body||{};if(!['share','unshare'].includes(action)||!UUID.test(id||''))throw new ApiError(400,'INVALID_ACTION','Choose a valid presentation to share.');
-    const data=await req.school.cloud.share(req.studentSession,action,id) as Record<string,unknown>;
-    // Multi-school share links must say which school holds the presentation.
-    res.json({data:config.multiSchool&&data&&typeof data==='object'?{...data,school:req.school.school.key}:data});
+    // Multi-school share links carry the school PIN, so a new link is made only with the PIN of the
+    // student's own school; otherwise the link would point viewers at another school's database.
+    if(config.multiSchool&&action==='share'&&await chooseSchool(req)!==req.school)throw new ApiError(400,'SCHOOL_PIN_MISMATCH','That PIN is for a different school. Use your own school PIN.');
+    res.json({data:await req.school.cloud.share(req.studentSession,action,id)});
   });
   app.post('/api/shared/slidestudio/read',async(req:Request,_res:Response,next:NextFunction)=>{await limit(`shared-ip:${req.ip}`,120,60000);next();},express.json({limit:'4kb'}),async(req,res)=>{
-    const {id,token}=req.body||{};const school=config.multiSchool?registry.byKey(req.body?.school):registry.all()[0];
-    if(!school||!UUID.test(id||'')||!UUID.test(token||''))throw new ApiError(400,'INVALID_LINK','This presentation link is incomplete.');
+    const {id,token}=req.body||{};
+    if(!UUID.test(id||'')||!UUID.test(token||''))throw new ApiError(400,'INVALID_LINK','This presentation link is incomplete.');
+    // Multi-school: the link's school PIN chooses the school, exactly as at sign-in.
+    const school=await chooseSchool(req);
     res.json({data:await school.cloud.readShared(id,token)});
   });
   app.use((_req,_res,next)=>next(new ApiError(404,'NOT_FOUND','This endpoint does not exist.')));

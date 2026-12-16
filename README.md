@@ -91,7 +91,7 @@ Guardrails:
 - Confirmed PINs are cached in memory for 10 minutes, so a class signing in together makes one PIN-service call.
 - PIN guesses that aren't confirmed are limited to 10 per IP per 15 minutes, on top of the existing login limits.
 - If the PIN service is down or waking up, login returns a retryable `503 PIN_SERVICE_UNAVAILABLE`.
-- In multi-school mode, the share response includes `school`, and `POST /api/shared/slidestudio/read` needs `{id, token, school}`. Add `school` to share links.
+- In multi-school mode, share links carry the school PIN (`?pin=…&id=…#share=<token>`). `POST /api/apps/slidestudio/share` with `action: 'share'` needs `{action, id, pin}`, and the PIN must belong to the signed-in student's own school (else 400 `SCHOOL_PIN_MISMATCH`). `POST /api/shared/slidestudio/read` needs `{id, token, pin}` and picks the school from the PIN exactly like sign-in. `unshare` needs no PIN.
 
 Setup:
 ```bash
