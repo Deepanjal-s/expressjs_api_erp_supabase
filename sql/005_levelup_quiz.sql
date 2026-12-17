@@ -560,7 +560,7 @@ begin
     return jsonb_build_object('quiz_id', q.id, 'title', q.title, 'access_code', q.access_code,
       'mode', case when q.choice_set_count is not null and config.quiz_id is not null then 'choice' else 'regular' end,
       'choice_set_count', q.choice_set_count, 'duration_minutes', q.duration_minutes,
-      'question_count', q.question_count, 'randomize_options', q.randomize_options,
+      'question_count', q.question_count, 'rounds', greatest(coalesce(q.rounds, 1), 1), 'randomize_options', q.randomize_options,
       'randomize_questions', coalesce(q.randomize_questions or q.is_random, false),
       'needs_start_otp', coalesce(q.offline_mode, false), 'needs_submit_otp', coalesce(q.offline_mode, false),
       'submitted', case when q.choice_set_count is not null

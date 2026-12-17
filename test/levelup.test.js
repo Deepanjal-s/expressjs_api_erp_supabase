@@ -38,7 +38,7 @@ test('student signs in, then open, start, submit, double submit and history; sco
   const s=await login(f);assert.equal(s.status,200);
   const profile=await act(f,s,'profile');assert.equal(profile.body.data.name,'Synthetic A');assert.equal(profile.body.data.admission_number,'00123');
   const opened=await act(f,s,'open',{access_code:'synq1'});assert.equal(opened.status,200);
-  assert.deepEqual([opened.body.data.title,opened.body.data.mode,opened.body.data.submitted],['Synthetic quiz','regular',false]);
+  assert.deepEqual([opened.body.data.title,opened.body.data.mode,opened.body.data.submitted,opened.body.data.rounds],['Synthetic quiz','regular',false,1]);
   for(const leak of ['start_otp','submit_otp','correct_option'])assert.equal(JSON.stringify(opened.body).includes('"'+leak+'"'),false);
   assert.equal((await act(f,s,'open',{access_code:'NOPE'})).body.error.message.includes('No quiz matches'),true);
   const started=await act(f,s,'start',{quiz_id:f.quiz});assert.equal(started.status,200);
