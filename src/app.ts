@@ -10,7 +10,7 @@ import {createPinResolver,validatePin} from './pin.js';
 
 // Cloud apps take list/load/save; LevelUp takes its quiz actions (student_sso_private.levelup_student_action).
 const CLOUD_ACTIONS=['list','load','save'];
-const APP_ACTIONS:Record<string,string[]>={levelup:['profile','open','start','submit','history','review','vote']};
+const APP_ACTIONS:Record<string,string[]>={levelup:['profile','open','start','submit','history','review','vote','activities','activity_template','activity_submit']};
 export function createApp({config,store,identity,cloud,schools,pins}:{config:Config;store:SessionStore;identity?:Identity;cloud?:Cloud;schools?:SchoolRegistry;pins?:PinResolver}){
   // Single-school callers may pass one identity + cloud; multi-school callers pass a registry of schools.
   const registry=schools||registryFrom([{school:config.schools[0],identity:identity!,cloud:cloud!}]);
