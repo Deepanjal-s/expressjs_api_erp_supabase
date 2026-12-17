@@ -8,6 +8,9 @@ import {MISMATCH,UUID,validateAdmission} from './studentIdentity.js';
 import {registryFrom} from './schools.js';
 import {createPinResolver,validatePin} from './pin.js';
 
+// Cloud apps take list/load/save; LevelUp takes its quiz actions (student_sso_private.levelup_student_action).
+const CLOUD_ACTIONS=['list','load','save'];
+const APP_ACTIONS:Record<string,string[]>={levelup:['profile','open','start','submit','history','review','vote']};
 export function createApp({config,store,identity,cloud,schools,pins}:{config:Config;store:SessionStore;identity?:Identity;cloud?:Cloud;schools?:SchoolRegistry;pins?:PinResolver}){
   // Single-school callers may pass one identity + cloud; multi-school callers pass a registry of schools.
   const registry=schools||registryFrom([{school:config.schools[0],identity:identity!,cloud:cloud!}]);
@@ -71,8 +74,8 @@ export function createApp({config,store,identity,cloud,schools,pins}:{config:Con
   app.post('/api/auth/logout',authenticate,csrf,async(req,res)=>{await store.remove(req.sessionHash!);clearCookie(res);res.sendStatus(204);});
   async function cloudLimit(req:Request,_res:Response,next:NextFunction){await limit(`cloud:${req.sessionHash}`,120,60000);next();}
   app.post('/api/apps/:app/action',authenticate,csrf,cloudLimit,express.json({limit:'45mb'}),async(req,res)=>{
-    const {action,payload={}}=req.body||{};
-    if(!['list','load','save'].includes(action)||!payload||typeof payload!=='object'||Array.isArray(payload))throw new ApiError(400,'INVALID_ACTION','Choose list, load or save with an object payload.');
+    const {action,payload={}}=req.body||{};const allowed=APP_ACTIONS[String(req.params.app)]||CLOUD_ACTIONS;
+    if(!allowed.includes(action)||!payload||typeof payload!=='object'||Array.isArray(payload))throw new ApiError(400,'INVALID_ACTION',`Choose ${allowed.join(', ')} with an object payload.`);
     const data=await req.school.cloud.action(String(req.params.app),req.studentSession,action,payload);res.json({data});
   });
   app.post('/api/apps/slidestudio/share',authenticate,csrf,cloudLimit,express.json({limit:'4kb'}),async(req,res)=>{
@@ -90,9 +93,11 @@ export function createApp({config,store,identity,cloud,schools,pins}:{config:Con
     res.json({data:await school.cloud.readShared(id,token)});
   });
   app.use((_req,_res,next)=>next(new ApiError(404,'NOT_FOUND','This endpoint does not exist.')));
-  const errorHandler:ErrorRequestHandler=(error,_req,res,_next)=>{
+  const errorHandler:ErrorRequestHandler=(error,req,res,_next)=>{
     let mapped=error;
-    if(!(error instanceof ApiError)){
+    // LevelUp quiz rules (wrong OTP, closed quiz, deadline passed) are written for students in SQL (plain RAISE = P0001).
+    if(!(error instanceof ApiError)&&error.code==='P0001'&&req.path.startsWith('/api/apps/levelup/')&&typeof error.message==='string')mapped=new ApiError(400,'QUIZ_RULE',error.message.slice(0,300));
+    else if(!(error instanceof ApiError)){
       const codes:Record<string,[number,string,string]>={P0002:[404,'NOT_FOUND','This cloud presentation is unavailable.'], '40001':[409,'VERSION_CONFLICT','There is a newer cloud copy. Open it or save a new copy.'], '23505':[409,'VERSION_CONFLICT','This cloud item already exists. Refresh before saving.'], '22023':[400,'INVALID_DOCUMENT','This presentation is invalid or too large.'], '42501':[401,'SIGN_IN_REQUIRED','Your student session ended. Sign in again.']};
       if(codes[error.code])mapped=new ApiError(...codes[error.code]);
     }
