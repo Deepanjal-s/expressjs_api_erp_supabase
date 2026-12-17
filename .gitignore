@@ -69,6 +69,8 @@ web_modules/
 .env
 .env.*
 !.env.example
+# Multi-school runtime config: contains every school's database password
+schools.json
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache

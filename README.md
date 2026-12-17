@@ -78,6 +78,31 @@ npm run dev
 
 Local frontends must all use `localhost` (or all `127.0.0.1`), on different ports. Set the frontend `.env.local` to `VITE_STUDENT_SSO_URL=http://localhost:3001` and restart Vite. The development cookie is separate/non-Secure; production requires HTTPS.
 
+## One SSO for all schools (school PIN)
+
+Each school has its own Supabase project. One SSO deployment can serve all of them:
+
+1. **First sign-in:** the student enters the **school PIN**, their admission number and their phone. The browser sends all three to `POST /api/auth/login` (`{admission, phone, pin}`).
+2. The server asks the PIN service (`PIN_SERVICE_URL`, the one the Ledger uses) which project the PIN belongs to. Then it **matches that project against `SCHOOLS_FILE`**. A PIN only *selects* a school that is already configured on the server. A PIN record that points anywhere else is rejected the same way as a wrong PIN (`SCHOOL_PIN_REJECTED`), so a PIN can never make the server connect to an unknown database.
+3. The student is checked in **that school's** database through its `technikh_sso_runtime` role. The encrypted session records the project and school, and is stored in the **central** session database (`SESSION_DATABASE_URL`).
+4. After that, no PIN is needed. The cookie restores the session in every app, and cloud actions go to the session's school database. A session ends if its school is removed from `SCHOOLS_FILE`.
+
+Guardrails:
+- Confirmed PINs are cached in memory for 10 minutes, so a class signing in together makes one PIN-service call.
+- PIN guesses that aren't confirmed are limited to 10 per IP per 15 minutes, on top of the existing login limits.
+- If the PIN service is down or waking up, login returns a retryable `503 PIN_SERVICE_UNAVAILABLE`.
+- In multi-school mode, share links carry the school PIN (`?pin=…&id=…#share=<token>`). `POST /api/apps/slidestudio/share` with `action: 'share'` needs `{action, id, pin}`, and the PIN must belong to the signed-in student's own school (else 400 `SCHOOL_PIN_MISMATCH`). `POST /api/shared/slidestudio/read` needs `{id, token, pin}` and picks the school from the PIN exactly like sign-in. `unshare` needs no PIN.
+
+Setup:
+```bash
+cp schools.example.json schools.json && chmod 600 schools.json   # one entry per school; gitignored
+# .env: SCHOOLS_FILE=./schools.json, SESSION_DATABASE_URL=<central runtime URL>
+npm run migrate -- --sessions-only   # with DATABASE_URL = central database admin URL
+npm run migrate                      # once per school, with that school's admin DATABASE_URL (001–004)
+npm run normalize:phones -- --apply  # once per school, with SCHOOL_ID/PHONE_DEFAULT_COUNTRY for that school
+```
+Each school's database needs migrations 001–004 and the `technikh_sso_runtime` role. If one school's database is unreachable at startup, that school is logged (by name, never by URL) and the others keep working. Without `SCHOOLS_FILE`, the server runs in the original single-school mode and nothing changes.
+
 ## Frontend integration
 
 Slide Studio uses `src/lib/studentCloud.js`, which imports the shared adapter in `client/student-sso.js`. Other apps can copy that dependency-free adapter:

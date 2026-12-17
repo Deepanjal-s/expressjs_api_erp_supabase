@@ -22,12 +22,15 @@ export function createStudentSso({baseUrl='https://sso.technikh.com',appId,fetch
   return {
     // Call on startup and again on window focus so logout in other apps is noticed.
     restore,
-    async login(admission,phone){const version=++generation;const restored=await request('/api/auth/login',{method:'POST',body:{admission,phone}});if(version===generation)session=restored;return restored;},
+    // pin: the school PIN. Needed only when the SSO server serves several schools; ignored otherwise.
+    async login(admission,phone,pin){const version=++generation;const restored=await request('/api/auth/login',{method:'POST',body:{admission,phone,...(pin?{pin}:{})}});if(version===generation)session=restored;return restored;},
     async logout(){generation++;try{await request('/api/auth/logout',{method:'POST',csrf:true,body:{}});}finally{session=null;}},
     async action(action,payload={}){return (await request(`/api/apps/${appId}/action`,{method:'POST',csrf:true,body:{action,payload}})).data;},
-    async verify(admissionNumber,phoneNumber){return request('/api/students/verify',{method:'POST',body:{admissionNumber,phoneNumber}});},
-    async share(action,id){return (await request('/api/apps/slidestudio/share',{method:'POST',csrf:true,body:{action,id}})).data;},
-    async readShared(id,token){return (await request('/api/shared/slidestudio/read',{method:'POST',body:{id,token}})).data;},
+    async verify(admissionNumber,phoneNumber,pin){return request('/api/students/verify',{method:'POST',body:{admissionNumber,phoneNumber,...(pin?{pin}:{})}});},
+    // pin: the school PIN that goes into the share link. Multi-school servers need it to make a link; ignored otherwise.
+    async share(action,id,pin){return (await request('/api/apps/slidestudio/share',{method:'POST',csrf:true,body:{action,id,...(pin?{pin}:{})}})).data;},
+    // pin: the school PIN from the share link. Multi-school servers use it to find the school; ignored otherwise.
+    async readShared(id,token,pin){return (await request('/api/shared/slidestudio/read',{method:'POST',body:{id,token,...(pin?{pin}:{})}})).data;},
     getSession:()=>session,
   };
 }

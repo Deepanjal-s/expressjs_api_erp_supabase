@@ -1,12 +1,17 @@
 import type {Request,Response,NextFunction,ErrorRequestHandler} from 'express';
-import type {Config,SessionStore,Identity,Cloud,StudentSession,StudentRow} from './types.js';
+import type {Config,SessionStore,Identity,Cloud,StudentSession,StudentRow,SchoolRegistry,SchoolRuntime,PinResolver} from './types.js';
 import express from 'express';
 import helmet from 'helmet';
 import {digest,randomToken,seal,unseal,equalToken} from './crypto.js';
 import {ApiError} from './errors.js';
 import {MISMATCH,UUID,validateAdmission} from './studentIdentity.js';
+import {registryFrom} from './schools.js';
+import {createPinResolver,validatePin} from './pin.js';
 
-export function createApp({config,store,identity,cloud}:{config:Config;store:SessionStore;identity:Identity;cloud:Cloud}){
+export function createApp({config,store,identity,cloud,schools,pins}:{config:Config;store:SessionStore;identity?:Identity;cloud?:Cloud;schools?:SchoolRegistry;pins?:PinResolver}){
+  // Single-school callers may pass one identity + cloud; multi-school callers pass a registry of schools.
+  const registry=schools||registryFrom([{school:config.schools[0],identity:identity!,cloud:cloud!}]);
+  const pinResolver=pins||createPinResolver({config,registry});
   const app=express();app.disable('x-powered-by');app.set('trust proxy',config.trustProxy);app.use(helmet());
   const cookieName=config.production?'__Host-technikh-student':'technikh-student-dev';
   const cookieOptions={httpOnly:true,secure:config.production,sameSite:'lax' as const,path:'/'};
@@ -28,44 +33,61 @@ export function createApp({config,store,identity,cloud}:{config:Config;store:Ses
     const token=cookieToken(req);req.sessionHash=token?digest(token):null;
     const record=token?await store.get(digest(token)):null;if(!record)return invalidate(req,res);
     let session;try{session=unseal(record.encrypted_data,config.encryptionKey);}catch{return invalidate(req,res);}
-    if(session.format!==2||session.project!==config.project||session.schoolId!==config.schoolId||!Number.isFinite(session.expiresAt)||session.expiresAt<=Date.now())return invalidate(req,res);
-    const current=await identity.current(session.studentId);
-    if(!current||!equalToken(session.fingerprint,identity.fingerprint(current)))return invalidate(req,res);
-    req.studentSession=session;req.student=current;next();
+    // The session names its school; it is only valid while that exact school is still configured here.
+    const school=registry.bySession(session);
+    if(session.format!==2||!school||!Number.isFinite(session.expiresAt)||session.expiresAt<=Date.now())return invalidate(req,res);
+    const current=await school.identity.current(session.studentId);
+    if(!current||!equalToken(session.fingerprint,school.identity.fingerprint(current)))return invalidate(req,res);
+    req.studentSession=session;req.student=current;req.school=school;next();
   }
-  const publicSession=(session:StudentSession,student:StudentRow)=>({success:true,verificationMethod:'record_match',student:{name:student.name},accountKey:identity.accountKey(student),csrfToken:session.csrf,expiresAt:session.expiresAt});
+  const publicSession=(session:StudentSession,student:StudentRow,school:SchoolRuntime)=>({success:true,verificationMethod:'record_match',student:{name:student.name},...(config.multiSchool?{school:{name:school.school.name}}:{}),accountKey:school.identity.accountKey(student),csrfToken:session.csrf,expiresAt:session.expiresAt});
   function csrf(req:Request,_res:Response,next:NextFunction){if(!equalToken(req.get('X-CSRF-Token'),req.studentSession.csrf))throw new ApiError(403,'CSRF_REQUIRED','Refresh your student session and try again.');next();}
   const loginLimit=async(req:Request,_res:Response,next:NextFunction)=>{await limit(`login-ip:${req.ip}`,30,15*60000);next();};
+  async function chooseSchool(req:Request):Promise<SchoolRuntime>{
+    if(!config.multiSchool)return registry.all()[0];
+    const pin=validatePin(req.body?.pin);
+    // PIN guesses that are not a recently confirmed PIN are limited per IP. A whole class sharing one
+    // school PIN behind one IP hits the cache after the first success and is not counted.
+    if(!pinResolver.isCached(pin))await limit(`pin-ip:${req.ip}`,10,15*60000);
+    return pinResolver.resolve(pin);
+  }
   async function verify(req:Request,verifyOnly:boolean){
     const admission=validateAdmission(verifyOnly?req.body?.admissionNumber:req.body?.admission),phone=verifyOnly?req.body?.phoneNumber:req.body?.phone;
-    await limit(`login-student:${config.project}:${config.schoolId}:${admission}`,10,15*60000);
-    return identity.verify(admission,phone);
+    const school=await chooseSchool(req);
+    await limit(`login-student:${school.school.project}:${school.school.schoolId}:${admission}`,10,15*60000);
+    return {school,student:await school.identity.verify(admission,phone)};
   }
   app.post('/api/students/verify',loginLimit,express.json({limit:'4kb'}),async(req,res)=>{
-    const student=await verify(req,true);res.json(student?{success:true,verificationMethod:'record_match',student:{name:student.name}}:{success:false,message:MISMATCH});
+    const {student}=await verify(req,true);res.json(student?{success:true,verificationMethod:'record_match',student:{name:student.name}}:{success:false,message:MISMATCH});
   });
   app.post('/api/auth/login',loginLimit,express.json({limit:'4kb'}),async(req,res)=>{
-    const student=await verify(req,false);if(!student)throw new ApiError(401,'STUDENT_REJECTED',MISMATCH);
+    const {school,student}=await verify(req,false);if(!student)throw new ApiError(401,'STUDENT_REJECTED',MISMATCH);
     const token=randomToken(),expiresAt=Date.now()+config.sessionMs;
-    const session:StudentSession={format:2,project:config.project,schoolId:config.schoolId,studentId:student.id,fingerprint:identity.fingerprint(student),csrf:randomToken(),expiresAt};
+    const session:StudentSession={format:2,project:school.school.project,schoolId:school.school.schoolId,studentId:student.id,fingerprint:school.identity.fingerprint(student),csrf:randomToken(),expiresAt};
     await store.put(digest(token),seal(session,config.encryptionKey),expiresAt);const old=cookieToken(req);if(old)await store.remove(digest(old));
-    res.cookie(cookieName,token,{...cookieOptions,maxAge:config.sessionMs});res.json(publicSession(session,student));
+    res.cookie(cookieName,token,{...cookieOptions,maxAge:config.sessionMs});res.json(publicSession(session,student,school));
   });
-  app.get('/api/auth/session',authenticate,(req,res)=>res.json(publicSession(req.studentSession,req.student)));
+  app.get('/api/auth/session',authenticate,(req,res)=>res.json(publicSession(req.studentSession,req.student,req.school)));
   app.post('/api/auth/logout',authenticate,csrf,async(req,res)=>{await store.remove(req.sessionHash!);clearCookie(res);res.sendStatus(204);});
   async function cloudLimit(req:Request,_res:Response,next:NextFunction){await limit(`cloud:${req.sessionHash}`,120,60000);next();}
   app.post('/api/apps/:app/action',authenticate,csrf,cloudLimit,express.json({limit:'45mb'}),async(req,res)=>{
     const {action,payload={}}=req.body||{};
     if(!['list','load','save'].includes(action)||!payload||typeof payload!=='object'||Array.isArray(payload))throw new ApiError(400,'INVALID_ACTION','Choose list, load or save with an object payload.');
-    const data=await cloud.action(String(req.params.app),req.studentSession,action,payload);res.json({data});
+    const data=await req.school.cloud.action(String(req.params.app),req.studentSession,action,payload);res.json({data});
   });
   app.post('/api/apps/slidestudio/share',authenticate,csrf,cloudLimit,express.json({limit:'4kb'}),async(req,res)=>{
     const {action,id}=req.body||{};if(!['share','unshare'].includes(action)||!UUID.test(id||''))throw new ApiError(400,'INVALID_ACTION','Choose a valid presentation to share.');
-    res.json({data:await cloud.share(req.studentSession,action,id)});
+    // Multi-school share links carry the school PIN, so a new link is made only with the PIN of the
+    // student's own school; otherwise the link would point viewers at another school's database.
+    if(config.multiSchool&&action==='share'&&await chooseSchool(req)!==req.school)throw new ApiError(400,'SCHOOL_PIN_MISMATCH','That PIN is for a different school. Use your own school PIN.');
+    res.json({data:await req.school.cloud.share(req.studentSession,action,id)});
   });
   app.post('/api/shared/slidestudio/read',async(req:Request,_res:Response,next:NextFunction)=>{await limit(`shared-ip:${req.ip}`,120,60000);next();},express.json({limit:'4kb'}),async(req,res)=>{
-    const {id,token}=req.body||{};if(!UUID.test(id||'')||!UUID.test(token||''))throw new ApiError(400,'INVALID_LINK','This presentation link is incomplete.');
-    res.json({data:await cloud.readShared(id,token)});
+    const {id,token}=req.body||{};
+    if(!UUID.test(id||'')||!UUID.test(token||''))throw new ApiError(400,'INVALID_LINK','This presentation link is incomplete.');
+    // Multi-school: the link's school PIN chooses the school, exactly as at sign-in.
+    const school=await chooseSchool(req);
+    res.json({data:await school.cloud.readShared(id,token)});
   });
   app.use((_req,_res,next)=>next(new ApiError(404,'NOT_FOUND','This endpoint does not exist.')));
   const errorHandler:ErrorRequestHandler=(error,_req,res,_next)=>{
