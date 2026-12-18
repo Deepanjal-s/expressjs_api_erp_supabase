@@ -147,3 +147,15 @@ npm run test:browser
 Tests compile TypeScript and run the emitted JavaScript using synthetic students in actual PostgreSQL/PGlite tables/functions, including school/status/phone changes, privileges, UUID isolation, conflicts, token sharing, transactional Ledger-trigger maintenance and a real Chrome three-origin cookie login/logout test. Frontend tests cover local creation, SSO cloud flows, QR links and offline PWA behavior. They do not prove target DNS, credentials, migrations or deployment are live.
 
 The [migration design](STUDENT_SSO_MINIMAL_MIGRATION_PLAN.md) records the architectural rationale. Its core implementation is now supplied here; applying it to the target database and updating the other apps remains deployment/integration work.
+
+### LevelUp OMR paper results
+
+For school databases using LevelUp paper quizzes, apply Ledger migration
+`14_student_section_enrollments.sql` before SSO migration 006. Migration 006
+runs after 005 and uses teacher-owned quiz assignments and layouts in the OMR
+app. It adds paper results to the existing LevelUp result and response tables,
+with separate score and maximum-score fields, and records retry-safe receipts.
+The default marks are +3 correct, −1 wrong, and 0 skipped. Paper results are
+scored at import and can be viewed in LevelUp reports and student history.
+The existing online scoring rule continues to serve online quiz submissions.
+The central sessions-only database uses only its normal session migration.

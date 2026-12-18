@@ -3,7 +3,7 @@ import type {CountryCode} from 'libphonenumber-js';
 import {readFileSync} from 'node:fs';
 import {isSupportedCountry} from 'libphonenumber-js/max';
 import {UUID} from './studentIdentity.js';
-const defaults=['https://slidestudio.technikh.com','https://htmlstudio.technikh.com','https://sheetstudio.technikh.com'];
+const defaults=['https://slidestudio.technikh.com','https://htmlstudio.technikh.com','https://sheetstudio.technikh.com','https://levelup.technikh.com'];
 const PIN_SERVICE='https://expressjs-api-intranet-nameserver.onrender.com/api/config/get';
 const validOrigin=(url:URL)=>!url.hostname.includes('*')&&url.origin===url.href.replace(/\/$/,'')&&!url.username&&!url.password;
 function checkDatabaseUrl(value:unknown,name:string):string{
@@ -49,7 +49,7 @@ export function readConfig(env:NodeJS.ProcessEnv=process.env):Config{
   const sessionDatabaseUrl=multiSchool?checkDatabaseUrl(env.SESSION_DATABASE_URL,'SESSION_DATABASE_URL'):schools[0].databaseUrl;
   const pinService=new URL(env.PIN_SERVICE_URL||PIN_SERVICE);
   if(pinService.username||pinService.password||pinService.hash||(pinService.protocol!=='https:'&&!(!production&&['localhost','127.0.0.1'].includes(pinService.hostname))))throw new Error('PIN_SERVICE_URL must be an HTTPS URL.');
-  const apps={slidestudio:env.SLIDESTUDIO_RPC??'slide_studio_student_action',htmlstudio:env.HTMLSTUDIO_RPC||'',sheetstudio:env.SHEETSTUDIO_RPC||''};
+  const apps={slidestudio:env.SLIDESTUDIO_RPC??'slide_studio_student_action',htmlstudio:env.HTMLSTUDIO_RPC||'',sheetstudio:env.SHEETSTUDIO_RPC||'',levelup:env.LEVELUP_RPC||''};
   for(const rpc of Object.values(apps))if(rpc&&!/^[a-z][a-z0-9_]{0,62}$/.test(rpc))throw new Error('Invalid configured RPC name.');
   const first=schools[0];
   return {production,publicUrl:publicUrl.origin,origins,project:first.project,schoolId:first.schoolId,phoneCountry:first.phoneCountry,encryptionKey,sessionMs:hours*3600000,trustProxy,port,databaseUrl:first.databaseUrl,databaseSsl:env.DATABASE_SSL==='true',apps,multiSchool,schools,sessionDatabaseUrl,pinServiceUrl:pinService.href};
