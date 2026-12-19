@@ -25,9 +25,13 @@ export interface Identity {
   fingerprint(row:StudentRow):string;accountKey(row:StudentRow):string;
   verify(admission:unknown,phone:unknown):Promise<StudentRow|null>;current(id:string):Promise<StudentRow|null>;
 }
-export interface RpcSessionInfo {name:string;studentId:string;schoolId:string;expiresAt:number;}
+export interface RpcSessionInfo {name:string;studentId:string;schoolId:string;expiresAt:number;mustSetPassword:boolean;}
 export interface RpcSchool {
-  login(admission:unknown,phone:unknown):Promise<string|null>;
+  // Each resolves to a session token, or null when the details do not match.
+  classPinLogin(admission:unknown,phone:unknown,classPin:unknown):Promise<string|null>;
+  passwordLogin(admission:unknown,password:unknown):Promise<string|null>;
+  setPassword(admission:unknown,phone:unknown,classPin:unknown,newPassword:unknown):Promise<string|null>;
+  history(token:string):Promise<unknown>;
   session(token:string):Promise<RpcSessionInfo|null>;signOut(token:string):Promise<void>;
 }
 // Exactly one of identity (databaseUrl) and rpc (publishable key) is set.
@@ -44,6 +48,6 @@ export interface Cloud {
 }
 declare global {
   namespace Express {
-    interface Request {sessionHash?:string|null;studentSession:StudentSession;student:Pick<StudentRow,'id'|'name'>;school:SchoolRuntime;}
+    interface Request {sessionHash?:string|null;studentSession:StudentSession;student:Pick<StudentRow,'id'|'name'>&{mustSetPassword?:boolean};school:SchoolRuntime;}
   }
 }
