@@ -99,3 +99,57 @@ test('at least 2 characters, except an empty query from an admin',async()=>{
   assert.equal(all.some(r=>r.admission_number==='00199'||r.admission_number==='X0123'),false);
  }
 });
+
+// library_get_students(uuid[]): names for existing loans and reservations.
+const get=(user,ids)=>as(user,'select * from public.library_get_students($1::uuid[])',[ids]);
+const otherSchoolId=async()=>(await db.query("select id from public.students where admission_number='X0123'")).rows[0].id;
+const leftId=async()=>(await db.query("select id from public.students where admission_number='00199'")).rows[0].id;
+
+test('library_get_students returns own-school students by id, one row per id',async()=>{
+ const rows=await get(librarian,[studentB,studentA,studentA]);
+ assert.deepEqual(rows.map(r=>r.id),[studentA,studentB],'duplicates give one row, ordered by name');
+ assert.deepEqual(rows[0],{id:studentA,admission_number:'00123',name:'Synthetic A',class:'8',section:'A',roll_number:'1'});
+ for(const user of [libraryAdmin,ledgerAdmin])assert.deepEqual((await get(user,[studentB])).map(r=>r.id),[studentB],`${user} can look up`);
+});
+
+test('library_get_students silently leaves out other schools\' and unknown ids',async()=>{
+ const rows=await get(librarian,[studentA,await otherSchoolId(),'99999999-0000-4000-8000-000000000000']);
+ assert.deepEqual(rows.map(r=>r.id),[studentA]);
+ assert.deepEqual(await get(librarian,[await otherSchoolId()]),[]);
+});
+
+test('library_get_students still returns inactive students (loans of students who left)',async()=>{
+ const id=await leftId();
+ assert.deepEqual((await get(librarian,[id])).map(r=>r.name),['Synthetic Left']);
+});
+
+test('library_get_students returns only the allowed columns',async()=>{
+ const rows=await get(librarian,[studentA,studentB,await leftId()]);
+ assert.equal(rows.length,3);
+ for(const r of rows)assert.deepEqual(Object.keys(r),COLUMNS);
+ const text=JSON.stringify(rows);
+ for(const secret of [phone,'Synthetic Parent','inactive',school])assert.equal(text.includes(secret),false,`no ${secret}`);
+});
+
+test('library_get_students: no access gets 42501, anon cannot execute',async()=>{
+ for(const user of [teacher,accountant,inactive,otherLibrarian,noRow,''])await assert.rejects(get(user,[studentA]),{code:'42501'},`user ${user||'(no subject)'}`);
+ for(const role of ['anon','technikh_sso_runtime'])
+  await assert.rejects(asRole(role,'select * from public.library_get_students($1::uuid[])',[[studentA]]),{code:'42501'},role);
+ const grants=(await db.query("select grantee from information_schema.routine_privileges where routine_name='library_get_students' and privilege_type='EXECUTE' order by grantee")).rows.map(r=>r.grantee);
+ assert.equal(grants.includes('authenticated'),true);
+ for(const role of ['PUBLIC','anon','technikh_sso_runtime'])assert.equal(grants.includes(role),false,role);
+});
+
+test('library_get_students: empty or null gives no rows, more than 50 ids gets 22023',async()=>{
+ assert.deepEqual(await get(librarian,[]),[]);
+ assert.deepEqual(await get(librarian,null),[]);
+ const ids=(await db.query("select id from public.students where admission_number like 'B%' order by admission_number")).rows.map(r=>r.id);
+ assert.equal((await get(librarian,ids.slice(0,50))).length,50,'50 ids is fine');
+ await assert.rejects(get(librarian,ids.slice(0,51)),{code:'22023'});
+});
+
+test('both functions run with an empty search_path',async()=>{
+ const rows=(await db.query("select p.proname,p.proconfig,p.prosecdef from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname in ('library_find_students','library_get_students') order by p.proname")).rows;
+ assert.deepEqual(rows.map(r=>r.proname),['library_find_students','library_get_students']);
+ for(const r of rows){assert.equal(r.prosecdef,true,r.proname);assert.deepEqual(r.proconfig,['search_path=""'],r.proname);}
+});
