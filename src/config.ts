@@ -1,6 +1,7 @@
 import type {Config,School} from './types.js';
 import type {CountryCode} from 'libphonenumber-js';
 import {readFileSync} from 'node:fs';
+import {basename} from 'node:path';
 import {isSupportedCountry} from 'libphonenumber-js/max';
 import {UUID} from './studentIdentity.js';
 const defaults=['https://slidestudio.technikh.com','https://htmlstudio.technikh.com','https://sheetstudio.technikh.com','https://levelup.technikh.com'];
@@ -20,6 +21,14 @@ function checkPublishableKey(value:unknown,name:string):string{
   if(role!=='anon')throw new Error(`${name} must be the project’s publishable (anon) key, never a secret or service_role key. Or set databaseUrl.`);
   return key;
 }
+// Say which file, entry and field is wrong and how to find the right value. A value that looks like a PIN is
+// not repeated, and other values are shortened, because this message reaches the deploy logs.
+function schoolIdError(value:unknown,label:string,host:string,inFile:boolean,rpcMode:boolean):string{
+  const where=inFile?`${label} (project ${host}): schoolId`:`SCHOOL_ID (project ${host})`;
+  const shown=typeof value!=='string'||value===''?'is missing':/^\d{4,8}$/.test(value.trim())?'looks like a school PIN, not the school UUID':`${JSON.stringify(value.slice(0,40))} is not a UUID`;
+  return `${where} ${shown}. Use the id from that school's own Supabase: run "select id, name from public.schools;" in its SQL Editor.`+
+    (rpcMode?' Or remove schoolId: an entry without databaseUrl does not need it.':'');
+}
 // Never include a database URL in these messages: they can reach logs.
 function checkSchool(raw:Record<string,unknown>,label:string,allowRpc=false):School{
   let supabase;try{supabase=new URL(String(raw.supabaseUrl||''));}catch{throw new Error(`${label}: supabaseUrl must be an HTTPS origin.`);}
@@ -28,7 +37,7 @@ function checkSchool(raw:Record<string,unknown>,label:string,allowRpc=false):Sch
   // school, and phoneCountry (used for numbers typed without +country) defaults to IN.
   const rpcMode=allowRpc&&(raw.databaseUrl===undefined||raw.databaseUrl===null||raw.databaseUrl==='');
   const schoolId=raw.schoolId??(rpcMode?'':undefined),phoneCountry=raw.phoneCountry??(rpcMode?'IN':undefined);
-  if(!(rpcMode&&schoolId==='')&&(typeof schoolId!=='string'||!UUID.test(schoolId)))throw new Error(`${label}: schoolId must be the school UUID.`);
+  if(!(rpcMode&&schoolId==='')&&(typeof schoolId!=='string'||!UUID.test(schoolId)))throw new Error(schoolIdError(schoolId,label,supabase.hostname,allowRpc,rpcMode));
   if(typeof phoneCountry!=='string'||!isSupportedCountry(phoneCountry))throw new Error(`${label}: set phoneCountry to the school’s confirmed country code.`);
   const name=typeof raw.name==='string'&&raw.name.trim()?raw.name.trim().slice(0,100):supabase.hostname;
   return {key:supabase.hostname,name,project:supabase.origin,schoolId:schoolId.toLowerCase(),phoneCountry:phoneCountry as CountryCode,...(rpcMode?{publishableKey:checkPublishableKey(raw.publishableKey??raw.anonKey,`${label}: publishableKey`)}:{databaseUrl:checkDatabaseUrl(raw.databaseUrl,`${label}: databaseUrl`)})};
@@ -37,7 +46,7 @@ function readSchoolsFile(path:string):School[]{
   let parsed:unknown;try{parsed=JSON.parse(readFileSync(path,'utf8'));}catch{throw new Error('SCHOOLS_FILE must point to a readable JSON file.');}
   const list=(parsed as {schools?:unknown})?.schools;
   if(!Array.isArray(list)||!list.length)throw new Error('SCHOOLS_FILE must contain a non-empty "schools" array.');
-  const schools=list.map((raw,index)=>{if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error(`School ${index+1} must be an object.`);return checkSchool(raw as Record<string,unknown>,`School ${index+1}`,true);});
+  const schools=list.map((raw,index)=>{if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error(`SCHOOLS_FILE (${basename(path)}) entry ${index+1} must be an object.`);return checkSchool(raw as Record<string,unknown>,`SCHOOLS_FILE (${basename(path)}) entry ${index+1}`,true);});
   // A PIN resolves to a project, so each project may appear once.
   if(new Set(schools.map(school=>school.project)).size!==schools.length)throw new Error('Each Supabase project may appear only once in SCHOOLS_FILE.');
   return schools;

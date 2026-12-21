@@ -32,7 +32,7 @@ Configure `.env` with:
 | Setting | Meaning |
 | --- | --- |
 | `SUPABASE_URL` | Fixed project's HTTPS origin, used to bind sessions to this project |
-| `SCHOOL_ID` | Existing `public.schools.id` UUID; never taken from browser payload |
+| `SCHOOL_ID` | Existing `public.schools.id` UUID: the `id` from that school's own Supabase (`select id, name from public.schools;` in its SQL Editor), not the school PIN; never taken from browser payload |
 | `PHONE_DEFAULT_COUNTRY` | Confirmed two-letter school phone region, e.g. `IN`; no guessed default |
 | `DATABASE_URL` | Server-only PostgreSQL direct/session-pooler URL; use an admin for maintenance/migration and the restricted role for runtime |
 | `DATABASE_SSL` | `true` in production; verifies certificates. Use `NODE_EXTRA_CA_CERTS` if the project requires a trusted CA. Do not add SSL query parameters to the URL or disable verification |
@@ -116,8 +116,10 @@ A school in `SCHOOLS_FILE` needs only two values:
 | `supabaseUrl` | required | required |
 | `publishableKey` (or `anonKey`) | required; a secret/service_role key is refused | ignored |
 | `name` | optional; students see it after sign-in, default is the project hostname | optional |
-| `schoolId` | optional; set it only to admit one school of a project that holds several | required |
+| `schoolId` | optional; set it only to admit one school of a project that holds several. Leave it out otherwise | required |
 | `phoneCountry` | optional, default `IN`; used for numbers typed without `+country` | required |
+
+`schoolId`, when set, must be the `id` from that school's own Supabase (`select id, name from public.schools;` in its SQL Editor), not the school PIN and not the project ref. The PIN is never put in `SCHOOLS_FILE`: the PIN service maps it to the project. A wrong value stops the server at startup with a message naming the file, entry and project.
 
 If no school has a `databaseUrl`, do not set `SESSION_DATABASE_URL`, `DATABASE_URL` or `DATABASE_SSL`. The server never connects to PostgreSQL. Both kinds of school can be in one file; `SESSION_DATABASE_URL` and `DATABASE_SSL=true` are then still required for the old kind.
 

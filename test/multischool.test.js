@@ -76,6 +76,21 @@ test('multi-school config reads a private schools file, needs a central session 
   {SCHOOLS_FILE:two,SESSION_DATABASE_URL:'postgresql://central',PIN_SERVICE_URL:'http://pins.example.com/api'},
  ];
  for(const patch of bad)assert.throws(()=>readConfig({...base,...patch}),error=>!/secret-password|not-a-real-password/.test(error.message));
+ // A wrong schoolId names the file, entry, project and field, says how to find the UUID, and never repeats a PIN.
+ const badId=async(schoolId,extra={})=>{try{readConfig({...base,SESSION_DATABASE_URL:'postgresql://central',SCHOOLS_FILE:await schoolsFile([entry(alpha,'A'),{...entry(beta,'B'),schoolId,...extra}])});}catch(error){return error.message;}assert.fail('accepted '+schoolId);};
+ let message=await badId('abc');
+ assert.match(message,/^SCHOOLS_FILE \(.+\.json\) entry 2 \(project beta\.supabase\.co\): schoolId "abc" is not a UUID\./);
+ assert.match(message,/select id, name from public\.schools;/);
+ assert.doesNotMatch(message,/not-a-real-password|Or remove schoolId/);
+ message=await badId('123456');
+ assert.match(message,/entry 2 \(project beta\.supabase\.co\): schoolId looks like a school PIN, not the school UUID\./);
+ assert.doesNotMatch(message,/123456/);
+ assert.match(await badId(undefined),/entry 2 .*: schoolId is missing\./);
+ // Without databaseUrl schoolId is optional, so the message says it can simply be removed.
+ message=await badId('654321',{databaseUrl:undefined,publishableKey:'sb_publishable_test'});
+ assert.match(message,/looks like a school PIN.*Or remove schoolId: an entry without databaseUrl does not need it\./);
+ // Single-school mode names SCHOOL_ID.
+ assert.throws(()=>readConfig({...env,SCHOOL_ID:'123456'}),/^Error: SCHOOL_ID \(project .+\) looks like a school PIN, not the school UUID\. Use the id/);
 });
 
 test('the school PIN chooses the school: same admission number, separate students, separate accounts, sessions only in the central database',async()=>{
