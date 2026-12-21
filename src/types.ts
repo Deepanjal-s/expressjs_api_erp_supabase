@@ -20,6 +20,8 @@ export interface TransactionPool extends QueryExecutor {connect():Promise<Transa
 export interface SessionStore {
   get(hash:string):Promise<SessionRecord|null>;put(hash:string,data:string,expiresAt:number):Promise<void>;
   remove(hash:string):Promise<void>;limit(hash:string,max:number,windowMs:number):Promise<boolean>;cleanup():Promise<void>;
+  // True when the bucket already has max or more attempts in its current window. Does not count an attempt.
+  blocked(hash:string,max:number):Promise<boolean>;
 }
 export interface Identity {
   fingerprint(row:StudentRow):string;accountKey(row:StudentRow):string;
@@ -45,6 +47,8 @@ export interface Cloud {
   action(app:string,session:StudentSession,action:string,payload:Record<string,unknown>):Promise<unknown>;
   share(session:StudentSession,action:string,id:string):Promise<unknown>;
   readShared(id:string,token:string):Promise<unknown>;
+  // LevelUp parent share link (sql/011): the report behind a token hash, or null when the link is not live.
+  readSharedReport(tokenHash:string):Promise<unknown>;
 }
 declare global {
   namespace Express {

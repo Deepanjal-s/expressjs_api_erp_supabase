@@ -15,6 +15,7 @@ export function createStore(pool:QueryExecutor):SessionStore{return {
       returning attempts`,[hash,windowMs]);
     return rows[0].attempts<=max;
   },
+  async blocked(hash:string,max:number){const {rows}=await pool.query<{attempts:number}>('select attempts from student_sso_private.rate_limits where bucket_hash=$1 and expires_at>now()',[hash]);return Boolean(rows[0]&&rows[0].attempts>=max);},
   async cleanup(){await pool.query('delete from student_sso_private.sessions where expires_at<=now()');await pool.query('delete from student_sso_private.rate_limits where expires_at<=now()');},
 };}
 // Used when no school has a databaseUrl. Sessions live in each school's own project, so only the per-IP, PIN
@@ -25,6 +26,7 @@ export function createMemoryStore(now:()=>number=Date.now,maxBuckets=100000):Ses
   const cleanup=async()=>{const time=now();for(const [key,bucket] of buckets)if(bucket.expires<=time)buckets.delete(key);};
   return {
     async get(){return null;},async remove(){},cleanup,
+    async blocked(hash,max){const bucket=buckets.get(hash);return Boolean(bucket&&bucket.expires>now()&&bucket.attempts>=max);},
     async put(){throw new ApiError(503,'SERVICE_UNAVAILABLE','Student cloud is temporarily unavailable. Try again.');},
     async limit(hash,max,windowMs){
       let bucket=buckets.get(hash);

@@ -197,6 +197,7 @@ Keep CSRF/account metadata only in memory, local guest editing independent, and 
 | `POST /api/apps/:app/action` | Cookie + CSRF + `{action,payload}`; list/load/save through private UUID-bound function |
 | `POST /api/apps/slidestudio/share` | Cookie + CSRF + `{action:'share'|'unshare',id}` |
 | `POST /api/shared/slidestudio/read` | Anonymous `{id,token}` read-only access; excludes speaking notes |
+| `POST /api/shared/levelup/report` | Anonymous `{pin,token}` → one shared LevelUp report (migration 011). Every failure is 404 `Link not valid`; 10 wrong tries per IP in 10 minutes → 429 |
 
 All `/api` routes require an allowed Origin, use `Cache-Control:no-store`, and never return phone, UUID, raw SQL errors or a student row. Verify/login share rate limits. Malformed input is 400; denied origins/CSRF 403; expired sessions 401; conflicts 409; rate limits 429; service failure 503. Cloud documents are capped at 40 MB/500 slides by the database, with a 45 MB HTTP envelope. Hosting logs must redact authentication headers/cookies and request bodies. Do not cache API responses in service workers.
 
@@ -238,6 +239,26 @@ subject), the paper marking scheme and the student's own class section. It is us
 `report.html` in student mode. The row must match the session's school and student; a missing row, a bad id
 and another student's row all return the same "Result not found." Apply it after 009 on each school
 database (`npm run migrate`, or paste the file into the SQL Editor), then deploy this server.
+
+### LevelUp parent share links (migration 011)
+
+Teachers can send a parent a read-only link to one quiz report:
+`report.html?pin=<school PIN>#share=<token>`. Apply `sql/011_levelup_parent_share.sql` after 006 (and after
+009, or it creates `pgcrypto` in `extensions` itself). It does not need 010.
+
+- `public.create_report_share(result_id)` (teacher sign-in, owner of the quiz) returns the token once: 32
+  random bytes in base64url. Only its SHA-256 is stored in `student_sso_private.levelup_report_shares`. Links
+  last 90 days. `public.revoke_report_shares(result_id)` stops every link for that result at once.
+- Parents read through `POST /api/shared/levelup/report` only. The school PIN chooses the school, as at sign-in;
+  the token is in the URL fragment, so it is never in a request line, server log or Referer. The database function
+  `levelup_read_shared_report(token_hash)` is granted only to `technikh_sso_runtime`, so schools without a
+  `databaseUrl` (publishable-key mode) cannot serve parent links yet: their links always say `Link not valid`.
+- The parent sees the student's name, class section, quiz title, answers, answer key and marking. Not the phone,
+  admission number, teacher, result id or any other student. A link also stops when the student leaves
+  (status not `active`) or the quiz changes owner.
+- Unknown, malformed, expired, revoked and other-school links, and a wrong PIN, all give the same
+  `404 Link not valid`. 10 failures from one IP in 10 minutes give 429 for 10 minutes, on top of 120
+  requests per minute per IP.
 
 ### Question tags (migration 012)
 

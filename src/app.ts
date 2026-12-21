@@ -155,6 +155,26 @@ export function createApp({config,store,identity,cloud,schools,pins}:{config:Con
     const school=await chooseSchool(req);
     res.json({data:await school.cloud.readShared(id,token)});
   });
+  // LevelUp parent link: report.html?pin=<school PIN>#share=<token>. The token never reaches a URL or log here:
+  // the page reads it from the fragment and posts it. Unknown, expired, revoked, malformed, wrong-school and every
+  // other failure give the same answer, so a parent (or a guesser) cannot tell them apart. Wrong tries are limited
+  // per IP on top of the general per-IP limit.
+  const LINK_NOT_VALID='Link not valid',SHARE_TOKEN=/^[A-Za-z0-9_-]{43}$/,WRONG_SHARE_MAX=10,WRONG_SHARE_MS=10*60000;
+  const tooMany=(ms:number)=>{const error=new ApiError(429,'TOO_MANY_ATTEMPTS','Too many attempts. Please wait and try again.');error.retryAfter=Math.ceil(ms/1000);return error;};
+  app.post('/api/shared/levelup/report',async(req:Request,_res:Response,next:NextFunction)=>{await limit(`levelup-share-ip:${req.ip}`,120,60000);next();},express.json({limit:'4kb'}),async(req,res)=>{
+    const wrong=digest(`levelup-share-wrong:${req.ip}`);
+    if(await store.blocked(wrong,WRONG_SHARE_MAX))throw tooMany(WRONG_SHARE_MS);
+    let data:unknown=null;
+    try{
+      const token=req.body?.token;
+      if(typeof token==='string'&&SHARE_TOKEN.test(token))data=await (await chooseSchool(req)).cloud.readSharedReport(digest(token));
+    }catch(error){if(error instanceof ApiError&&error.status===429)throw error;data=null;}
+    if(!data||typeof data!=='object'){
+      await store.limit(wrong,Number.MAX_SAFE_INTEGER,WRONG_SHARE_MS);
+      throw new ApiError(404,'LINK_NOT_VALID',LINK_NOT_VALID);
+    }
+    res.json({data});
+  });
   app.use((_req,_res,next)=>next(new ApiError(404,'NOT_FOUND','This endpoint does not exist.')));
   const errorHandler:ErrorRequestHandler=(error,req,res,_next)=>{
     let mapped=error;
