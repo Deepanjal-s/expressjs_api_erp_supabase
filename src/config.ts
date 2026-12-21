@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {basename} from 'node:path';
 import {isSupportedCountry} from 'libphonenumber-js/max';
 import {UUID} from './studentIdentity.js';
-const defaults=['https://slidestudio.technikh.com','https://htmlstudio.technikh.com','https://sheetstudio.technikh.com','https://levelup.technikh.com'];
+const defaults=['https://slidestudio.technikh.com','https://htmlstudio.technikh.com','https://sheetstudio.technikh.com','https://levelup.technikh.com','https://library.technikh.com'];
 const PIN_SERVICE='https://expressjs-api-intranet-nameserver.onrender.com/api/config/get';
 const validOrigin=(url:URL)=>!url.hostname.includes('*')&&url.origin===url.href.replace(/\/$/,'')&&!url.username&&!url.password;
 function checkDatabaseUrl(value:unknown,name:string):string{

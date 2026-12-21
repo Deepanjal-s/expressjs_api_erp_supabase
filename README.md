@@ -323,5 +323,6 @@ of `sql/013_library_books_loans.sql`.
    more branch (`librarytracker`); the other branches are unchanged.
 2. Deploy this server. Schools without a database URL need nothing else. Schools with `databaseUrl` also need
    `LIBRARYTRACKER_RPC=library_student_action`, like `LEVELUP_RPC`.
-3. The student pages must be served from an origin in `ALLOWED_ORIGINS`. From `pragament.github.io` the session
-   cookie is not sent across sites, so "my loans" there needs a `*.technikh.com` hostname.
+3. The Library Tracker's production origin is `https://library.technikh.com`. It is in the default origin list;
+   where `ALLOWED_ORIGINS` is set (Render), add `,https://library.technikh.com` to it. From `pragament.github.io`
+   the session cookie is not sent across sites, so "my loans" only works from the `*.technikh.com` hostname.

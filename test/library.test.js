@@ -176,6 +176,8 @@ test('routes: session student only, CSRF on changes, the same refusal for anothe
  assert.equal((await req('post',`/api/library/reservations/${made.body.data.id}/cancel`).set('Cookie',cookie(a)).send({})).status,403);
  assert.equal((await req('post','/api/library/reservations').set('Cookie',cookie(a)).send({bookId:b})).status,403);
  for(const path of ['/api/library/my-loans','/api/library/my-reservations','/api/library/catalog'])assert.equal((await req('get',path)).status,401);
+ const fromLibrary=await request(f.app).get('/api/library/my-loans').set('Origin','https://library.technikh.com').set('X-Forwarded-Proto','https').set('Cookie',cookie(a));
+ assert.equal(fromLibrary.status,200);assert.equal(fromLibrary.headers['access-control-allow-origin'],'https://library.technikh.com','library.technikh.com is a default origin');
  assert.equal((await request(f.app).get('/api/library/my-loans').set('Origin','https://evil.example').set('X-Forwarded-Proto','https').set('Cookie',cookie(a))).status,403);
  const cancelled=await post(a,`/api/library/reservations/${made.body.data.id}/cancel`);assert.equal(cancelled.status,200);assert.equal(cancelled.body.data.status,'cancelled');
  // The generic app action endpoint reaches the same function with the same rules.
