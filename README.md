@@ -238,3 +238,12 @@ subject), the paper marking scheme and the student's own class section. It is us
 `report.html` in student mode. The row must match the session's school and student; a missing row, a bad id
 and another student's row all return the same "Result not found." Apply it after 009 on each school
 database (`npm run migrate`, or paste the file into the SQL Editor), then deploy this server.
+
+### Question tags (migration 012)
+
+Migration 012 adds three optional text columns to `public.question_bank`: `chapter`, `topic` and `subtopic`.
+The subject stays in `syllabus_tag`. Old rows and old CSV imports keep these columns empty. It also redefines
+`result_report` from 010 (same signature, same checks, same grants) so each question also returns `chapter`,
+`topic` and `subtopic`; students then see the same tag chips as teachers. Apply it after 010 on each school
+database (`npm run migrate`, or paste the file into the SQL Editor), then deploy this server. It is safe to run
+twice and stops with a clear message if 010 is missing. Number 011 is kept for the parent-share migration.
