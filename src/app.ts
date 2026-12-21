@@ -12,7 +12,8 @@ const FAILED="Those details didn't work. Check them, or use your class PIN to se
 
 // Cloud apps take list/load/save; LevelUp takes its quiz actions (student_sso_private.levelup_student_action).
 const CLOUD_ACTIONS=['list','load','save'];
-const APP_ACTIONS:Record<string,string[]>={levelup:['profile','open','start','submit','history','review','vote','activities','activity_template','activity_submit','result_report']};
+const APP_ACTIONS:Record<string,string[]>={levelup:['profile','open','start','submit','history','review','vote','activities','activity_template','activity_submit','result_report'],
+  librarytracker:['catalog','my_loans','my_reservations','reserve','cancel_reservation']};
 export function createApp({config,store,identity,cloud,schools,pins}:{config:Config;store:SessionStore;identity?:Identity;cloud?:Cloud;schools?:SchoolRegistry;pins?:PinResolver}){
   // Single-school callers may pass one identity + cloud; multi-school callers pass a registry of schools.
   const registry=schools||registryFrom([{school:config.schools[0],identity:identity!,cloud:cloud!}]);
@@ -141,6 +142,21 @@ export function createApp({config,store,identity,cloud,schools,pins}:{config:Con
     if(!allowed.includes(action)||!payload||typeof payload!=='object'||Array.isArray(payload))throw new ApiError(400,'INVALID_ACTION',`Choose ${allowed.join(', ')} with an object payload.`);
     const data=await req.school.cloud.action(String(req.params.app),req.studentSession,action,payload);res.json({data});
   });
+  // Library Tracker (migration 013). The student is always the signed-in session's student; nothing in the request
+  // can name another one. Same session, CSRF and per-session limit as the app actions above.
+  const GONE='Reservation not found or it can no longer be cancelled.';
+  const library=(req:Request,action:string,payload:Record<string,unknown>={})=>req.school.cloud.action('librarytracker',req.studentSession,action,payload);
+  app.get('/api/library/catalog',authenticate,cloudLimit,async(req,res)=>{res.json({data:await library(req,'catalog')});});
+  app.get('/api/library/my-loans',authenticate,cloudLimit,async(req,res)=>{res.json({data:await library(req,'my_loans')});});
+  app.get('/api/library/my-reservations',authenticate,cloudLimit,async(req,res)=>{res.json({data:await library(req,'my_reservations')});});
+  app.post('/api/library/reservations',authenticate,csrf,cloudLimit,express.json({limit:'4kb'}),async(req,res)=>{
+    const bookId=req.body?.bookId;if(typeof bookId!=='string'||!UUID.test(bookId))throw new ApiError(400,'LIBRARY_RULE','Book not found.');
+    res.status(201).json({data:await library(req,'reserve',{book_id:bookId})});
+  });
+  app.post('/api/library/reservations/:id/cancel',authenticate,csrf,cloudLimit,async(req,res)=>{
+    const id=String(req.params.id);if(!UUID.test(id))throw new ApiError(400,'LIBRARY_RULE',GONE);
+    res.json({data:await library(req,'cancel_reservation',{reservation_id:id})});
+  });
   app.post('/api/apps/slidestudio/share',authenticate,csrf,cloudLimit,express.json({limit:'4kb'}),async(req,res)=>{
     const {action,id}=req.body||{};if(!['share','unshare'].includes(action)||!UUID.test(id||''))throw new ApiError(400,'INVALID_ACTION','Choose a valid presentation to share.');
     // Multi-school share links carry the school PIN, so a new link is made only with the PIN of the
@@ -180,6 +196,8 @@ export function createApp({config,store,identity,cloud,schools,pins}:{config:Con
     let mapped=error;
     // LevelUp quiz rules (wrong OTP, closed quiz, deadline passed) are written for students in SQL (plain RAISE = P0001).
     if(!(error instanceof ApiError)&&error.code==='P0001'&&req.path.startsWith('/api/apps/levelup/')&&typeof error.message==='string')mapped=new ApiError(400,'QUIZ_RULE',error.message.slice(0,300));
+    // Library rules (book not found, already reserved, cannot cancel) are also written for students in SQL.
+    else if(!(error instanceof ApiError)&&error.code==='P0001'&&(req.path.startsWith('/api/library/')||req.path.startsWith('/api/apps/librarytracker/'))&&typeof error.message==='string')mapped=new ApiError(400,'LIBRARY_RULE',error.message.slice(0,300));
     else if(!(error instanceof ApiError)){
       const codes:Record<string,[number,string,string]>={P0002:[404,'NOT_FOUND','This cloud presentation is unavailable.'], '40001':[409,'VERSION_CONFLICT','There is a newer cloud copy. Open it or save a new copy.'], PT409:[409,'VERSION_CONFLICT','There is a newer cloud copy. Open it or save a new copy.'], '23505':[409,'VERSION_CONFLICT','This cloud item already exists. Refresh before saving.'], '22023':[400,'INVALID_DOCUMENT','This presentation is invalid or too large.'], '42501':[401,'SIGN_IN_REQUIRED','Your student session ended. Sign in again.']};
       if(codes[error.code])mapped=new ApiError(...codes[error.code]);

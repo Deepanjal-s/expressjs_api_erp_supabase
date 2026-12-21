@@ -270,3 +270,58 @@ The subject stays in `syllabus_tag`. Old rows and old CSV imports keep these col
 `topic` and `subtopic`; students then see the same tag chips as teachers. Apply it after 010 on each school
 database (`npm run migrate`, or paste the file into the SQL Editor), then deploy this server. It is safe to run
 twice and stops with a clear message if 010 is missing. Number 011 is kept for the parent-share migration.
+
+### Library books and loans (migration 013)
+
+Migration 013 moves Library Tracker books and loans to the school's own project. It adds four tables, each with
+`school_id` and an optional `legacy_id` (unique per school) for the one-time browser import:
+
+- `library_books`: title, author, ISBN, tags. Two books cannot share a non-empty ISBN (only digits and X count).
+- `library_copies`: one physical copy, `accession_no` unique per school, status `available` or `archived`. A copy
+  is "on loan" while it has an open loan; that is not a separate status.
+- `library_loans`: copy, student (`public.students`), `issued_at`, `due_at` (14 days after `issued_at` when not
+  given), `returned_at`, `issued_by`. One open loan per copy. No fines.
+- `library_reservations`: book, student, `pending | approved | issued | cancelled`. One open (pending or approved)
+  reservation per student and book. Approving does not hold a copy, and reservations never expire.
+
+**Who can use them.** Row-level security gives full access (read, add, change, delete) to a signed-in user with
+an active `app_access` row for the school with app `library` and role `librarian`, `admin` or `super_admin`, or
+with app `ledger` and role `admin` or `super_admin`. Anon, every other signed-in user and the runtime role get
+nothing. Librarians also call `library_issue_reservation(reservation, copy, due_at default null)`, which makes
+the loan and marks the reservation `issued` in one step, and `library_import_local(payload, dry_run)` (below).
+Real Ledger projects only accept `ledger`/`diary`/`teacher`/`teacher_diary` in `app_access.app_name`, so `library`
+rows need the Ledger change first; until then only Ledger admins get in.
+
+**Students** have no Supabase login. They use these routes with their SSO session (cookie, and the CSRF token on
+POST). The student is always the session's student; ids in the body are ignored. Responses are `{data}`. Library
+rules come back as `400 LIBRARY_RULE` with a message for the student.
+
+| Route | Body | Returns |
+| --- | --- | --- |
+| `GET /api/library/catalog` | | books with `copies` and `available` counts; never who has a copy |
+| `GET /api/library/my-loans` | | own loans, open first, then history (newest 200), with `overdue` |
+| `GET /api/library/my-reservations` | | own reservations (newest 200) |
+| `POST /api/library/reservations` | `{"bookId":"<uuid>"}` | the new pending reservation (201) |
+| `POST /api/library/reservations/<id>/cancel` | `{}` | the cancelled reservation; only own `pending` ones |
+
+The same actions (`catalog`, `my_loans`, `my_reservations`, `reserve` `{book_id}`, `cancel_reservation`
+`{reservation_id}`) also work through `POST /api/apps/librarytracker/action`. A student has at most 10 open
+reservations. Another student's reservation, a missing one and one that is no longer pending all get the same
+message.
+
+**Import.** `select public.library_import_local('<payload>'::jsonb, true)` is a dry run: it does all the work,
+returns the counts and undoes it. With `false` it imports in one transaction. Matching is on `legacy_id`, so a
+second run inserts nothing and counts everything as duplicates. Each local book becomes one copy; local books
+with the same ISBN (or a book already in the table with that ISBN) become copies of one book. Students are
+matched to `public.students.admission_number`; loans and reservations of unmatched students are skipped, and
+their local ids are returned in `unmatched_students`. The payload shape and every count are documented at the top
+of `sql/013_library_books_loans.sql`.
+
+**Deploy.**
+1. Apply 013 on each school database after 010/012 (`npm run migrate`, or paste the file into the SQL Editor).
+   It is safe to run twice. It does not need 011. It also redefines `public.student_app_action` from 008 with one
+   more branch (`librarytracker`); the other branches are unchanged.
+2. Deploy this server. Schools without a database URL need nothing else. Schools with `databaseUrl` also need
+   `LIBRARYTRACKER_RPC=library_student_action`, like `LEVELUP_RPC`.
+3. The student pages must be served from an origin in `ALLOWED_ORIGINS`. From `pragament.github.io` the session
+   cookie is not sent across sites, so "my loans" there needs a `*.technikh.com` hostname.

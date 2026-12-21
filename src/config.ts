@@ -71,7 +71,7 @@ export function readConfig(env:NodeJS.ProcessEnv=process.env):Config{
   if(production&&usesDatabase&&env.DATABASE_SSL!=='true')throw new Error('Production requires DATABASE_SSL=true with certificate verification.');
   const pinService=new URL(env.PIN_SERVICE_URL||PIN_SERVICE);
   if(pinService.username||pinService.password||pinService.hash||(pinService.protocol!=='https:'&&!(!production&&['localhost','127.0.0.1'].includes(pinService.hostname))))throw new Error('PIN_SERVICE_URL must be an HTTPS URL.');
-  const apps={slidestudio:env.SLIDESTUDIO_RPC??'slide_studio_student_action',htmlstudio:env.HTMLSTUDIO_RPC||'',sheetstudio:env.SHEETSTUDIO_RPC||'',levelup:env.LEVELUP_RPC||''};
+  const apps={slidestudio:env.SLIDESTUDIO_RPC??'slide_studio_student_action',htmlstudio:env.HTMLSTUDIO_RPC||'',sheetstudio:env.SHEETSTUDIO_RPC||'',levelup:env.LEVELUP_RPC||'',librarytracker:env.LIBRARYTRACKER_RPC||''};
   for(const rpc of Object.values(apps))if(rpc&&!/^[a-z][a-z0-9_]{0,62}$/.test(rpc))throw new Error('Invalid configured RPC name.');
   const first=schools[0];
   return {production,publicUrl:publicUrl.origin,origins,project:first.project,schoolId:first.schoolId,phoneCountry:first.phoneCountry,encryptionKey,sessionMs:hours*3600000,trustProxy,port,databaseUrl:first.databaseUrl,databaseSsl:env.DATABASE_SSL==='true',apps,multiSchool,schools,sessionDatabaseUrl,pinServiceUrl:pinService.href};
