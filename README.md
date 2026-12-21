@@ -317,9 +317,9 @@ matched to `public.students.admission_number`; loans and reservations of unmatch
 their local ids are returned in `unmatched_students`. The payload shape and every count are documented at the top
 of `sql/013_library_books_loans.sql`.
 
-**Finding students for a loan.** Library-only staff cannot read `public.students` (Ledger RLS). 014 adds two
-functions that return only `id, admission_number, name, class, section, roll_number` of students in the caller's
-school (never phone or parent data). Both need the same access as the library tables (`42501` otherwise) and run
+**Finding students for a loan.** Library-only staff cannot read `public.students` (Ledger RLS). 014 adds three
+functions. The two lookups return only `id, admission_number, name, class, section, roll_number` of students in the caller's
+school (never phone or parent data). All three need the same access as the library tables (`42501` otherwise) and run
 with an empty `search_path`.
 - `select * from public.library_find_students('<name or admission number>', 20)` searches active students, for the
   borrow form. It needs at least 2 characters (an admin may send `''` to list students) and returns at most 50 rows.
@@ -327,6 +327,8 @@ with an empty `search_path`.
   existing loans and reservations. It includes inactive students (a loan may belong to a student who left), leaves
   out unknown ids and other schools' ids without an error, returns nothing for an empty list and takes at most 50
   ids (`22023` otherwise).
+- `select public.library_count_students()` returns one number: the active students of the caller's school (the
+  same students `library_find_students` can list), for the dashboard count. No names.
 
 See `sql/014_library_find_students.sql`.
 
@@ -334,7 +336,7 @@ See `sql/014_library_find_students.sql`.
 1. Apply 013 on each school database after 010/012 (`npm run migrate`, or paste the file into the SQL Editor).
    It is safe to run twice. It does not need 011. It also redefines `public.student_app_action` from 008 with one
    more branch (`librarytracker`); the other branches are unchanged.
-   Then apply 014 (the student lookup functions for librarians); it needs 013 and the Ledger's `class`, `section` and
+   Then apply 014 (the student lookup and count functions for librarians); it needs 013 and the Ledger's `class`, `section` and
    `roll_number` columns on `public.students`.
 2. Deploy this server. Schools without a database URL need nothing else. Schools with `databaseUrl` also need
    `LIBRARYTRACKER_RPC=library_student_action`, like `LEVELUP_RPC`.

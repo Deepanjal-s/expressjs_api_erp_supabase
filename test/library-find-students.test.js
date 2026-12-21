@@ -148,8 +148,42 @@ test('library_get_students: empty or null gives no rows, more than 50 ids gets 2
  await assert.rejects(get(librarian,ids.slice(0,51)),{code:'22023'});
 });
 
-test('both functions run with an empty search_path',async()=>{
- const rows=(await db.query("select p.proname,p.proconfig,p.prosecdef from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname in ('library_find_students','library_get_students') order by p.proname")).rows;
- assert.deepEqual(rows.map(r=>r.proname),['library_find_students','library_get_students']);
+test('all three functions run with an empty search_path',async()=>{
+ const rows=(await db.query("select p.proname,p.proconfig,p.prosecdef from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname in ('library_find_students','library_get_students','library_count_students') order by p.proname")).rows;
+ assert.deepEqual(rows.map(r=>r.proname),['library_count_students','library_find_students','library_get_students']);
  for(const r of rows){assert.equal(r.prosecdef,true,r.proname);assert.deepEqual(r.proconfig,['search_path=""'],r.proname);}
+});
+
+const count=async user=>(await as(user,'select public.library_count_students() n'))[0].n;
+
+test('library_count_students counts the active students of the caller\'s school only',async()=>{
+ // Own school: Synthetic A, Synthetic B and 60 bulk students. Not "Synthetic Left" (inactive), not X0123 (other school).
+ for(const user of [librarian,libraryAdmin,ledgerAdmin])assert.equal(Number(await count(user)),62,`${user}`);
+ const type=(await as(librarian,"select pg_typeof(public.library_count_students())::text t"))[0].t;
+ assert.equal(type,'bigint');
+ const otherCount=(await db.query("select count(*)::int n from public.students where school_id=$1 and status='active'",[otherSchool])).rows[0].n;
+ assert.ok(otherCount>=1,'the other school has an active student that must not be counted');
+});
+
+test('library_count_students: other schools\' and inactive students are not counted',async()=>{
+ await db.exec('begin');
+ try{
+  const before=Number(await count(librarian));
+  await db.query(`insert into public.students(id,school_id,admission_number,name,phone,status) values
+   (gen_random_uuid(),$1,'C001','Synthetic Count Active',$3,'active'),
+   (gen_random_uuid(),$1,'C002','Synthetic Count Left',$3,'inactive'),
+   (gen_random_uuid(),$2,'C003','Synthetic Count Foreign',$3,'active')`,[school,otherSchool,phone]);
+  assert.equal(Number(await count(librarian)),before+1,'only the new active own-school student is added');
+  await db.query("update public.students set status='inactive' where admission_number='C001'");
+  assert.equal(Number(await count(librarian)),before,'a student who leaves is no longer counted');
+ }finally{await db.exec('rollback');}
+});
+
+test('library_count_students: no access gets 42501, anon cannot execute',async()=>{
+ for(const user of [teacher,accountant,inactive,otherLibrarian,noRow,''])await assert.rejects(count(user),{code:'42501'},`user ${user||'(no subject)'}`);
+ for(const role of ['anon','technikh_sso_runtime'])
+  await assert.rejects(asRole(role,'select public.library_count_students()'),{code:'42501'},role);
+ const grants=(await db.query("select grantee from information_schema.routine_privileges where routine_name='library_count_students' and privilege_type='EXECUTE' order by grantee")).rows.map(r=>r.grantee);
+ assert.equal(grants.includes('authenticated'),true);
+ for(const role of ['PUBLIC','anon','technikh_sso_runtime'])assert.equal(grants.includes(role),false,role);
 });
