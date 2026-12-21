@@ -1,8 +1,13 @@
 import type {Cloud,Config,RpcSchool,RpcSessionInfo,School,StudentSession} from './types.js';
 import {ApiError} from './errors.js';
 import {normalizePhone,validateAdmission} from './studentIdentity.js';
+const WEAK='Use 8 to 72 characters, and not your admission number or phone number.';
+function validateClassPin(value:unknown):string{
+  if(typeof value!=='string'||!value.trim())throw new ApiError(400,'CLASS_PIN_REQUIRED','Enter the class PIN from your teacher.');
+  return value.trim().slice(0,20);
+}
 // A school without databaseUrl: every call goes through Supabase's HTTPS API with the publishable (anon)
-// key, to the functions in sql/008. The database checks credentials, attempts and sessions itself.
+// key, to the functions in sql/008 and sql/009. The database checks credentials, attempts and sessions itself.
 export function createRpcSchool({school,fetcher=fetch}:{school:School;fetcher?:typeof fetch}):{rpc:RpcSchool;cloud:Cloud}{
   async function call(name:string,args:Record<string,unknown>):Promise<unknown>{
     let response:Response,body:unknown;
@@ -16,17 +21,30 @@ export function createRpcSchool({school,fetcher=fetch}:{school:School;fetcher?:t
     throw Object.assign(new Error(typeof message==='string'?message:'School API error.'),{code:typeof code==='string'&&code?code:`HTTP_${response.status}`});
   }
   const token=(session:StudentSession)=>{if(!session.rpcToken)throw new ApiError(401,'SIGN_IN_REQUIRED','Your student session ended. Sign in again.');return session.rpcToken;};
+  const signIn=async(name:string,args:Record<string,unknown>)=>{
+    const result=await call(name,args) as {success?:unknown;locked?:unknown;weak_password?:unknown;token?:unknown}|null;
+    if(result?.locked===true){const error=new ApiError(429,'TOO_MANY_ATTEMPTS','Too many tries. Wait 15 minutes and try again.');error.retryAfter=900;throw error;}
+    if(result?.weak_password===true)throw new ApiError(400,'WEAK_PASSWORD',WEAK);
+    return result?.success===true&&typeof result.token==='string'?result.token:null;
+  };
   const rpc:RpcSchool={
-    async login(admission,phone){
-      const result=await call('verify_student_login',{admission_no:validateAdmission(admission),phone:normalizePhone(phone,school.phoneCountry)}) as {success?:unknown;locked?:unknown;token?:unknown}|null;
-      if(result?.locked===true){const error=new ApiError(429,'TOO_MANY_ATTEMPTS','Too many attempts. Please wait and try again.');error.retryAfter=900;throw error;}
-      return result?.success===true&&typeof result.token==='string'?result.token:null;
+    async classPinLogin(admission,phone,classPin){
+      return signIn('verify_student_class_pin',{admission_no:validateAdmission(admission),phone:normalizePhone(phone,school.phoneCountry),class_pin:validateClassPin(classPin)});
     },
+    async passwordLogin(admission,password){
+      if(typeof password!=='string'||!password||password.length>200)throw new ApiError(400,'PASSWORD_REQUIRED','Enter your password.');
+      return signIn('verify_student_password',{admission_no:validateAdmission(admission),password});
+    },
+    async setPassword(admission,phone,classPin,newPassword){
+      if(typeof newPassword!=='string'||newPassword.length>200)throw new ApiError(400,'WEAK_PASSWORD',WEAK);
+      return signIn('set_student_password',{admission_no:validateAdmission(admission),phone:normalizePhone(phone,school.phoneCountry),class_pin:validateClassPin(classPin),new_password:newPassword});
+    },
+    history:value=>call('student_login_history',{session_token:value}),
     async session(value){
-      const info=await call('student_session',{session_token:value}) as {name:string;student_id:string;school_id:string;expires_at:string}|null;
+      const info=await call('student_session',{session_token:value}) as {name:string;student_id:string;school_id:string;expires_at:string;must_set_password?:boolean}|null;
       // schoolId is optional in this mode. When it is configured, students of another school in the same project stay out.
       if(!info||(school.schoolId&&info.school_id!==school.schoolId))return null;
-      return {name:info.name,studentId:info.student_id,schoolId:info.school_id,expiresAt:Date.parse(info.expires_at)} satisfies RpcSessionInfo;
+      return {name:info.name,studentId:info.student_id,schoolId:info.school_id,expiresAt:Date.parse(info.expires_at),mustSetPassword:info.must_set_password===true} satisfies RpcSessionInfo;
     },
     async signOut(value){await call('student_sign_out',{session_token:value});},
   };
