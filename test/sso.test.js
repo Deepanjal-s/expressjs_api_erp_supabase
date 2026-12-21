@@ -89,7 +89,10 @@ test('API ignores forged owner arguments, rotates sessions and safely maps SQL c
 });
 test('raw phone edits clear canonical value and configuration fails closed',async()=>{
  const f=await fixture();try{await f.db.query('update public.students set phone=$1 where id=$2',['+12025550124',studentA]);assert.equal((await f.db.query('select phone_e164 from public.students where id=$1',[studentA])).rows[0].phone_e164,null);
- for(const patch of [{SSO_PUBLIC_URL:'https://api.onrender.com'},{SCHOOL_ID:'bad'},{PHONE_DEFAULT_COUNTRY:'XX'},{ALLOWED_ORIGINS:'https://*.technikh.com'},{SESSION_ENCRYPTION_KEY:'weak'},{DATABASE_SSL:'false'}])assert.throws(()=>readConfig({...env,...patch}));
+ for(const patch of [{SSO_PUBLIC_URL:'https://api.onrender.com'},{SCHOOL_ID:'bad'},{PHONE_DEFAULT_COUNTRY:'XX'},{ALLOWED_ORIGINS:'https://*.technikh.com'},{ALLOWED_ORIGINS:'https://other.github.io'},{ALLOWED_ORIGINS:'http://pragament.github.io'},{ALLOWED_ORIGINS:'https://pragament.github.io/html_library_tracker'},{SESSION_ENCRYPTION_KEY:'weak'},{DATABASE_SSL:'false'}])assert.throws(()=>readConfig({...env,...patch}));
+ // Library Tracker on GitHub Pages: only this exact origin, and only when listed.
+ assert.ok(readConfig({...env,ALLOWED_ORIGINS:'https://levelup.technikh.com,https://pragament.github.io'}).origins.includes('https://pragament.github.io'));
+ assert.ok(!readConfig(env).origins.includes('https://pragament.github.io'));
  }finally{await f.close();}
 });
 test('phone maintenance respects dry-run and restores Ledger authentication trigger after an atomic admin update',async()=>{
