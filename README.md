@@ -38,7 +38,7 @@ Configure `.env` with:
 | `DATABASE_SSL` | `true` in production; verifies certificates. Use `NODE_EXTRA_CA_CERTS` if the project requires a trusted CA. Do not add SSL query parameters to the URL or disable verification |
 | `SESSION_ENCRYPTION_KEY` | Generated 32-byte base64 secret, same across replicas; never a `VITE_` variable |
 | `SSO_PUBLIC_URL` | Local API origin during development; HTTPS `*.technikh.com` in production |
-| `ALLOWED_ORIGINS` | Exact allowed client origins; no wildcard. In production: HTTPS `*.technikh.com`, or exactly `https://pragament.github.io` (Library Tracker on GitHub Pages; not in the defaults). That site is cross-site to `sso.technikh.com`, so browsers drop the `SameSite=Lax` session cookie there: sign-in answers, but no session is kept. |
+| `ALLOWED_ORIGINS` | Exact allowed client origins; no wildcard |
 | `TRUST_PROXY_HOPS` | Exact trusted ingress proxy count: 0 locally; verify the deployment value |
 
 Schools listed in `SCHOOLS_FILE` can use only their public publishable (anon) key instead of a database URL: see [Schools without a database URL](#schools-without-a-database-url). A service-role key or JWT signing key is never needed, and the server refuses one.

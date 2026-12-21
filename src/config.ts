@@ -4,10 +4,6 @@ import {readFileSync} from 'node:fs';
 import {isSupportedCountry} from 'libphonenumber-js/max';
 import {UUID} from './studentIdentity.js';
 const defaults=['https://slidestudio.technikh.com','https://htmlstudio.technikh.com','https://sheetstudio.technikh.com','https://levelup.technikh.com'];
-// Exact non-technikh.com origins that production may list in ALLOWED_ORIGINS (never allowed by default).
-// GitHub Pages sites are cross-site to sso.technikh.com, so the SameSite=Lax session cookie is not kept there:
-// listing one lets a sign-in request through but does not give that site a lasting student session.
-const EXTRA_PRODUCTION_ORIGINS=['https://pragament.github.io'];
 const PIN_SERVICE='https://expressjs-api-intranet-nameserver.onrender.com/api/config/get';
 const validOrigin=(url:URL)=>!url.hostname.includes('*')&&url.origin===url.href.replace(/\/$/,'')&&!url.username&&!url.password;
 function checkDatabaseUrl(value:unknown,name:string):string{
@@ -51,7 +47,7 @@ export function readConfig(env:NodeJS.ProcessEnv=process.env):Config{
   const publicUrl=new URL(env.SSO_PUBLIC_URL||'http://localhost:3001');
   if(!validOrigin(publicUrl)||(production&&(publicUrl.protocol!=='https:'||!publicUrl.hostname.endsWith('.technikh.com'))))throw new Error('Set SSO_PUBLIC_URL to a dedicated HTTPS *.technikh.com origin in production.');
   const origins=(env.ALLOWED_ORIGINS||defaults.join(',')).split(',').map(s=>s.trim());
-  for(const origin of origins){const url=new URL(origin);if(!validOrigin(url)||url.origin!==origin||(production&&!EXTRA_PRODUCTION_ORIGINS.includes(origin)&&(url.protocol!=='https:'||!url.hostname.endsWith('.technikh.com'))))throw new Error('ALLOWED_ORIGINS must contain exact allowed origins, without paths or wildcards.');}
+  for(const origin of origins){const url=new URL(origin);if(!validOrigin(url)||url.origin!==origin||(production&&(url.protocol!=='https:'||!url.hostname.endsWith('.technikh.com'))))throw new Error('ALLOWED_ORIGINS must contain exact allowed origins, without paths or wildcards.');}
   const encryptionKey=Buffer.from(env.SESSION_ENCRYPTION_KEY||'','base64');
   if(encryptionKey.length!==32)throw new Error('SESSION_ENCRYPTION_KEY must decode to 32 random bytes.');
   const hours=Number(env.SESSION_HOURS||8),trustProxy=Number(env.TRUST_PROXY_HOPS||0),port=Number(env.PORT||3001);
