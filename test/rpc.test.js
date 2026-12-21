@@ -62,9 +62,9 @@ before(async()=>{
  insert into public.schools values('${school}'),('${otherSchool}');insert into auth.users(id) values('${teacher}');insert into public.users values('${teacher}','${school}');
  insert into public.student_section_enrollments values('${school}','${studentA}','2026-27','5','A','1','active');`);
  await db.query('insert into public.students(id,school_id,admission_number,name) values($1,$2,$3,$4),($5,$2,$6,$7),($8,$9,$3,$10)',[studentA,school,'00123','Synthetic A',studentB,'00124','Synthetic B',foreign,otherSchool,'Foreign']);
- const migrations=(await readFile(new URL('../dist/migrate.js',import.meta.url),'utf8')).match(/00\d_\w+\.sql/g);
+ const migrations=(await readFile(new URL('../dist/migrate.js',import.meta.url),'utf8')).match(/0\d\d_\w+\.sql/g);
  for(const name of [...new Set(migrations)])await db.exec(await readFile(new URL(`../sql/${name}`,import.meta.url),'utf8'));
- for(const name of ['008_student_rpc_sessions.sql','009_class_pins_passwords.sql'])await db.exec(await readFile(new URL(`../sql/${name}`,import.meta.url),'utf8')); // safe to run twice
+ for(const name of ['008_student_rpc_sessions.sql','009_class_pins_passwords.sql','010_levelup_result_report.sql'])await db.exec(await readFile(new URL(`../sql/${name}`,import.meta.url),'utf8')); // safe to run twice
  config=readConfig({...base,SCHOOLS_FILE:await schoolsFile([{supabaseUrl:url,publishableKey:key}])});
 });
 after(()=>db.close());
@@ -298,4 +298,35 @@ test('only a Ledger admin manages class PINs, flags and history',async()=>{
  assert.deepEqual(await staff('sections'),[{academic_year:'2026-27',class:'5',section:'A',students:1}]);
  const list=await staff('students');assert.deepEqual(list.map(s=>[s.name,s.section,s.has_password,s.must_reset]),[['Synthetic A','A',false,true],['Synthetic B','a',false,true]]);
  assert.equal(JSON.stringify(list).includes('99900'),false);await assert.rejects(staff('flag',{student_ids:[foreign]}),/at least one/);await assert.rejects(staff('revoke_pin',{id:teacher}),/already/);
+});
+
+test('result_report (010) through student_app_action: own result only, the same refusal for everything else, 401 when signed out',async()=>{
+ const quiz='44444444-4444-4444-8444-444444444444',question='55555555-5555-4555-8555-555555555555';
+ const ofA='66666666-6666-4666-8666-666666666666',ofB='77777777-7777-4777-8777-777777777777';
+ await db.query("insert into public.profiles(id,email) values($1,'t@example.test') on conflict do nothing",[teacher]);
+ await db.query(`insert into public.question_bank(id,teacher_id,type,syllabus_tag,question_text,option_a,option_b,option_c,option_d,correct_option)
+  values($1,$2,'MCQ','Maths','Synthetic?','1','2','3','4','B')`,[question,teacher]);
+ await db.query("insert into public.quizzes(id,teacher_id,title,question_count,duration_minutes,access_code) values($1,$2,'Synthetic RPC quiz',1,10,'SYNRPC')",[quiz,teacher]);
+ await db.query('insert into public.quiz_questions(quiz_id,question_bank_id) values($1,$2)',[quiz,question]);
+ const snap=answer=>JSON.stringify([{question_bank_id:question,question_text:'Synthetic?',student_answer:answer,question_type:'MCQ',question_order:1}]);
+ await db.query(`insert into public.student_results(id,quiz_id,student_name,admission_number,score,total_questions,response_snapshot,school_id,student_id)
+  values($1,$3,'Synthetic A','00123',1,1,$4,$5,$6),($2,$3,'Synthetic B','00124',0,1,$7,$5,$8)`,[ofA,ofB,quiz,snap('B'),school,studentA,snap('A'),studentB]);
+ try{
+  const a=await login(),b=await login('00124','9990000002');assert.equal(a.status,200);assert.equal(b.status,200);
+  const report=(s,result_id)=>auth('/api/apps/levelup/action',s,{action:'result_report',payload:{result_id}},levelup);
+  const own=await report(a,ofA);assert.equal(own.status,200);
+  assert.equal(own.body.data.title,'Synthetic RPC quiz');assert.equal(own.body.data.result.id,ofA);assert.equal(own.body.data.questions[0].correct_option,'B');
+  assert.equal(JSON.stringify(own.body).includes('Synthetic B'),false);
+  assert.ok(calls.some(c=>c.name==='student_app_action'&&c.args.action==='result_report'),'goes through the RPC function');
+  for(const r of [await report(b,ofA),await report(a,ofB),await report(a,'99999999-9999-4999-8999-999999999999'),await report(a,'nope')]){
+   assert.equal(r.status,400);assert.equal(r.body.error.message,'Result not found.');
+  }
+  await db.query('update public.student_results set school_id=$1 where id=$2',[otherSchool,ofA]);
+  assert.equal((await report(a,ofA)).body.error.message,'Result not found.','wrong school');
+  assert.equal((await req('post','/api/apps/levelup/action',levelup).send({action:'result_report',payload:{result_id:ofA}})).status,401);
+  assert.equal((await auth('/api/auth/logout',a,{})).status,204);assert.equal((await report(a,ofA)).status,401,'after sign-out');
+ }finally{
+  await db.query('delete from public.student_results where id in ($1,$2)',[ofA,ofB]);
+  await db.query('delete from public.quizzes where id=$1',[quiz]);await db.query('delete from public.question_bank where id=$1',[question]);
+ }
 });

@@ -229,3 +229,12 @@ The default marks are +3 correct, −1 wrong, and 0 skipped. Paper results are
 scored at import and can be viewed in LevelUp reports and student history.
 The existing online scoring rule continues to serve online quiz submissions.
 The central sessions-only database uses only its normal session migration.
+
+### LevelUp result report for students (migration 010)
+
+Migration 010 adds the LevelUp action `result_report` with payload `{result_id}`. It returns one
+`student_results` row with its answers, the questions the student was marked on (options, answer key and
+subject), the paper marking scheme and the student's own class section. It is used by LevelUp
+`report.html` in student mode. The row must match the session's school and student; a missing row, a bad id
+and another student's row all return the same "Result not found." Apply it after 009 on each school
+database (`npm run migrate`, or paste the file into the SQL Editor), then deploy this server.
