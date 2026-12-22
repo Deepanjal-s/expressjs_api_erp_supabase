@@ -55,6 +55,8 @@ export function createRpcSchool({school,fetcher=fetch}:{school:School;fetcher?:t
     },
     share:(session,action,id)=>call('student_share_action',{session_token:token(session),action,presentation_id:id}),
     readShared:(id,shareToken)=>call('student_shared_presentation',{presentation_id:id,share_token:shareToken}),
+    // Parent links are read only with the runtime database role (sql/011), which this mode does not have.
+    readSharedReport:async()=>null,
   };
   return {rpc,cloud};
 }

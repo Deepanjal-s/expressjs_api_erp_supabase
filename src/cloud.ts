@@ -17,5 +17,8 @@ export function createCloud({pool,config}:{pool:QueryExecutor;config:Config}):Cl
     async readShared(id:string,token:string){
       const {rows}=await pool.query('select student_sso_private.slide_studio_read_shared($1::uuid,$2::uuid) as data',[id,token]);return rows[0].data;
     },
+    async readSharedReport(tokenHash:string){
+      const {rows}=await pool.query('select student_sso_private.levelup_read_shared_report($1::text) as data',[tokenHash]);return rows[0]?.data??null;
+    },
   };
 }
