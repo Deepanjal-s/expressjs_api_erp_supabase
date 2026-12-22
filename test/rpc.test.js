@@ -64,7 +64,7 @@ before(async()=>{
  await db.query('insert into public.students(id,school_id,admission_number,name) values($1,$2,$3,$4),($5,$2,$6,$7),($8,$9,$3,$10)',[studentA,school,'00123','Synthetic A',studentB,'00124','Synthetic B',foreign,otherSchool,'Foreign']);
  const migrations=(await readFile(new URL('../dist/migrate.js',import.meta.url),'utf8')).match(/0\d\d_\w+\.sql/g);
  for(const name of [...new Set(migrations)])await db.exec(await readFile(new URL(`../sql/${name}`,import.meta.url),'utf8'));
- for(const name of ['008_student_rpc_sessions.sql','009_class_pins_passwords.sql','010_levelup_result_report.sql','012_question_tags.sql'])await db.exec(await readFile(new URL(`../sql/${name}`,import.meta.url),'utf8')); // safe to run twice
+ for(const name of ['008_student_rpc_sessions.sql','009_class_pins_passwords.sql','010_levelup_result_report.sql','012_question_tags.sql','013_library_books_loans.sql'])await db.exec(await readFile(new URL(`../sql/${name}`,import.meta.url),'utf8')); // safe to run twice
  config=readConfig({...base,SCHOOLS_FILE:await schoolsFile([{supabaseUrl:url,publishableKey:key}])});
 });
 after(()=>db.close());
@@ -328,5 +328,31 @@ test('result_report (010) through student_app_action: own result only, the same 
  }finally{
   await db.query('delete from public.student_results where id in ($1,$2)',[ofA,ofB]);
   await db.query('delete from public.quizzes where id=$1',[quiz]);await db.query('delete from public.question_bank where id=$1',[question]);
+ }
+});
+
+test('library (013) through student_app_action: own loans and reservations only, same refusal for another student',async()=>{
+ const book=(await db.query("insert into public.library_books(school_id,title) values($1,'Synthetic RPC book') returning id",[school])).rows[0].id;
+ const copy=(await db.query("insert into public.library_copies(school_id,book_id,accession_no) values($1,$2,'RPC-1') returning id",[school,book])).rows[0].id;
+ await db.query('insert into public.library_loans(school_id,copy_id,student_id) values($1,$2,$3)',[school,copy,studentA]);
+ try{
+  const a=await login(),b=await login('00124','9990000002');assert.equal(a.status,200);assert.equal(b.status,200);
+  const get=(s,path)=>req('get',path).set('Cookie',cookie(s));
+  const mine=(await get(a,'/api/library/my-loans')).body.data;assert.equal(mine.length,1);assert.equal(mine[0].title,'Synthetic RPC book');
+  assert.deepEqual((await get(b,'/api/library/my-loans')).body,{data:[]});
+  assert.ok(calls.some(c=>c.name==='student_app_action'&&c.args.app==='librarytracker'&&c.args.action==='my_loans'),'goes through the RPC function');
+  const made=await auth('/api/library/reservations',a,{bookId:book,studentId:studentB});assert.equal(made.status,201);
+  assert.equal((await db.query('select student_id from public.library_reservations where id=$1',[made.body.data.id])).rows[0].student_id,studentA);
+  assert.equal((await auth('/api/library/reservations',a,{bookId:book})).body.error.code,'LIBRARY_RULE');
+  const theirs=await auth(`/api/library/reservations/${made.body.data.id}/cancel`,b,{});assert.equal(theirs.status,400);
+  assert.equal(theirs.body.error.message,'Reservation not found or it can no longer be cancelled.');
+  assert.deepEqual((await get(b,'/api/library/my-reservations')).body,{data:[]});
+  assert.equal((await auth(`/api/library/reservations/${made.body.data.id}/cancel`,a,{})).body.data.status,'cancelled');
+  // anon with no valid session token gets nothing, and cannot reach the private function or the tables.
+  await assert.rejects(asRole('anon',"select public.student_app_action('0'||repeat('a',63),'librarytracker','my_loans','{}')"),{code:'42501'});
+  await assert.rejects(asRole('anon','select 1 from public.library_loans'),/permission denied/);
+  assert.equal((await auth('/api/auth/logout',a,{})).status,204);assert.equal((await get(a,'/api/library/my-loans')).status,401,'after sign-out');
+ }finally{
+  await db.exec('delete from public.library_reservations;delete from public.library_loans;delete from public.library_copies;delete from public.library_books');
  }
 });
