@@ -13,7 +13,7 @@ Prepare privately:
 | Value | Where it comes from |
 | --- | --- |
 | `SUPABASE_URL` | The intended project's HTTPS origin |
-| `SCHOOL_ID` | The intended existing `public.schools.id` UUID; not the student admission number |
+| `SCHOOL_ID` | The intended existing `public.schools.id` UUID: the `id` from that school's own Supabase (`select id, name from public.schools;` in its SQL Editor), not the school PIN; not the student admission number |
 | `PHONE_DEFAULT_COUNTRY` | School-confirmed country code, such as `IN`; do not guess |
 | Administrative `DATABASE_URL` | Supabase direct/session-pooler connection for migrations and phone preparation |
 | Runtime `DATABASE_URL` | Same database using the restricted `technikh_sso_runtime` role after migration |
@@ -207,7 +207,7 @@ The free workspace allowance currently includes 750 instance hours/month shared 
 | Symptom | Check |
 | --- | --- |
 | `tsc` missing during build | Use the exact build command with `--include=dev` |
-| Service cannot start | Required env values, private migrations, runtime-role grants, database TLS/reachability and school UUID |
+| Service cannot start | Required env values, private migrations, runtime-role grants, database TLS/reachability and school UUID. `...: schoolId ... is not a UUID` or `looks like a school PIN` means that `schools.json` entry (or `SCHOOL_ID`) holds the PIN or another value: put the `id` from `select id, name from public.schools;` in that school's Supabase, or, for an entry without `databaseUrl`, remove `schoolId` |
 | First sign-in is slow | Wait for the free instance to wake; retry once if the UI reports startup unavailable |
 | Health works but app gets 403 | Exact Origin allowlist, HTTPS/proxy detection and client API URL |
 | Repeated 401 after signing in | Active directory row, canonical phone, shared HTTPS custom domain, cookie settings, same secret across replicas |
