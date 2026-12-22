@@ -57,14 +57,14 @@ before(async()=>{
  create function public.ledger_school_id() returns uuid language sql stable as $$select '${school}'::uuid$$;
  create function public.has_ledger_access() returns boolean language sql stable security definer as $$select exists(select 1 from public.app_access where user_id=auth.uid())$$;
  create function public.is_ledger_admin() returns boolean language sql stable security definer as $$select exists(select 1 from public.app_access where user_id=auth.uid() and app_role='admin')$$;
- alter table public.students add column class text,add column section text;
+ alter table public.students add column class text,add column section text,add column roll_number text;
  insert into public.app_access values('${admin}','admin'),('${accountant}','accountant');
  insert into public.schools values('${school}'),('${otherSchool}');insert into auth.users(id) values('${teacher}');insert into public.users values('${teacher}','${school}');
  insert into public.student_section_enrollments values('${school}','${studentA}','2026-27','5','A','1','active');`);
  await db.query('insert into public.students(id,school_id,admission_number,name) values($1,$2,$3,$4),($5,$2,$6,$7),($8,$9,$3,$10)',[studentA,school,'00123','Synthetic A',studentB,'00124','Synthetic B',foreign,otherSchool,'Foreign']);
  const migrations=(await readFile(new URL('../dist/migrate.js',import.meta.url),'utf8')).match(/0\d\d_\w+\.sql/g);
  for(const name of [...new Set(migrations)])await db.exec(await readFile(new URL(`../sql/${name}`,import.meta.url),'utf8'));
- for(const name of ['008_student_rpc_sessions.sql','009_class_pins_passwords.sql','010_levelup_result_report.sql','012_question_tags.sql','013_library_books_loans.sql'])await db.exec(await readFile(new URL(`../sql/${name}`,import.meta.url),'utf8')); // safe to run twice
+ for(const name of ['008_student_rpc_sessions.sql','009_class_pins_passwords.sql','010_levelup_result_report.sql','012_question_tags.sql','013_library_books_loans.sql','014_library_find_students.sql'])await db.exec(await readFile(new URL(`../sql/${name}`,import.meta.url),'utf8')); // safe to run twice
  config=readConfig({...base,SCHOOLS_FILE:await schoolsFile([{supabaseUrl:url,publishableKey:key}])});
 });
 after(()=>db.close());
