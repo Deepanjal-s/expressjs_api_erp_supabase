@@ -26,18 +26,24 @@ function setup(){
 const rejected={status:400,code:'SCHOOL_PIN_REJECTED'},unavailable={status:503,code:'PIN_SERVICE_UNAVAILABLE'};
 const errorJson=status=>()=>Response.json({error:'Failed to fetch configuration'},{status});
 
-test('a confirmed PIN is remembered for 12 hours, then asked again',async()=>{
+test('a found PIN is asked once and never expires, also while the PIN service fails',async()=>{
  const f=setup();assert.equal(await f.key('111111'),url);
- f.time+=12*HOUR-1;assert.equal(await f.key('111111'),url);assert.equal(f.calls,1);
- f.time+=1;assert.equal(await f.key('111111'),url);assert.equal(f.calls,2);
+ f.time+=365*24*HOUR;assert.equal(await f.key('111111'),url);
+ f.fail=errorJson(500);assert.equal(await f.key('111111'),url);assert.equal(f.calls,1);
 });
 
-test('a changed or deleted PIN is picked up when the 12 hours end',async()=>{
- const f=setup();await f.key('111111');await f.key('222222');
- f.records['111111']=otherUrl;delete f.records['222222'];
- assert.equal(await f.key('111111'),url,'old answer until it expires');
- f.time+=12*HOUR;assert.equal(await f.key('111111'),otherUrl);await assert.rejects(f.key('222222'),rejected);
- f.fail=errorJson(500);f.time+=5*MINUTE;await assert.rejects(f.key('222222'),unavailable,'a deleted PIN leaves no old answer to fall back on');
+test('a new PIN works at once; a deleted one stops when the server restarts',async()=>{
+ const f=setup();await f.key('111111');
+ delete f.records['111111'];f.records['444444']=url;
+ assert.equal(await f.key('444444'),url);assert.equal(await f.key('111111'),url,'kept until a restart');
+ const restarted=createPinResolver({config:{pinServiceUrl:'https://pins.example.com'},registry:f.registry,fetcher:f.fetcher});
+ await assert.rejects(restarted.resolve('111111'),rejected);assert.equal((await restarted.resolve('444444')).school.project,url);
+});
+
+test('at most 1000 found PINs are kept; the oldest goes first',async()=>{
+ const f=setup();for(let i=0;i<=1000;i++){f.records[`p${i}`]=url;await f.key(`p${i}`);}
+ assert.equal(f.calls,1001);await f.key('p1');await f.key('p1000');assert.equal(f.calls,1001,'still kept');
+ await f.key('p0');assert.equal(f.calls,1002,'the oldest was dropped and is asked again');
 });
 
 test('a wrong PIN is remembered for 5 minutes, then a newly registered one works',async()=>{
@@ -76,13 +82,6 @@ test('a PIN service failure is never reported as a wrong PIN',async()=>{
  for(const [name,fail] of Object.entries(failures)){const f=setup();f.fail=fail;await assert.rejects(f.key('111111'),unavailable,name);f.fail=null;assert.equal(await f.key('111111'),url,name);}
 });
 
-test('an expired answer is used for 24 more hours while the PIN service fails, asking every 5 minutes',async()=>{
- const f=setup();await f.key('111111');f.fail=errorJson(500);f.time+=12*HOUR;
- assert.equal(await f.key('111111'),url);assert.equal(await f.key('111111'),url);assert.equal(f.calls,2);
- f.time+=5*MINUTE;assert.equal(await f.key('111111'),url);assert.equal(f.calls,3);
- f.time=1_000_000+36*HOUR;await assert.rejects(f.key('111111'),unavailable);
-});
-
 // The same through the real app: 30 students behind one school network.
 function appFixture(){
  const f=setup(),origin='https://htmlstudio.technikh.com';
@@ -94,11 +93,11 @@ function appFixture(){
 }
 const statuses=async list=>(await Promise.all(list)).map(r=>r.status);
 
-test('a class of 30 signing in together makes one PIN call and nobody is blocked, also after the answer expires',async()=>{
+test('a class of 30 signing in together makes one PIN call and nobody is blocked',async()=>{
  const f=appFixture();f.delay=300;await f.listen(async server=>{
   const all=()=>statuses(Array.from({length:30},(_,n)=>f.login(server,'111111',n)));
   assert.deepEqual(await all(),Array(30).fill(200));assert.equal(f.calls,1);
-  f.time+=12*HOUR;assert.deepEqual(await all(),Array(30).fill(200));assert.equal(f.calls,2);
+  f.time+=30*24*HOUR;assert.deepEqual(await all(),Array(30).fill(200));assert.equal(f.calls,1);
  });
 });
 

@@ -2,11 +2,9 @@ import type {Config,PinResolver,SchoolRegistry,SchoolRuntime} from './types.js';
 import {digest} from './crypto.js';
 import {ApiError} from './errors.js';
 const REJECTED='That school PIN did not work. Check it with your teacher.';
-const MINUTE=60000,HOUR=60*MINUTE;
-// Like DNS: the PIN service is the nameserver, and its answers are kept here until they expire.
-const FOUND_MS=12*HOUR,REJECTED_MS=5*MINUTE;
-// If the service fails when an answer expires, the old answer is used for one more day, asking again every 5 minutes.
-const STALE_MS=24*HOUR,STALE_RETRY_MS=5*MINUTE;
+// A found PIN is kept until the server restarts: a school that wants a change gets a new PIN.
+// A wrong PIN is forgotten after 5 minutes, so one registered later starts to work.
+const REJECTED_MS=5*60000;
 const CACHE_MAX=1000;
 export function validatePin(value:unknown):string{
   if(typeof value!=='string'||!value.trim())throw new ApiError(400,'PIN_REQUIRED','Enter your school PIN.');
@@ -18,7 +16,7 @@ export function validatePin(value:unknown):string{
 // The PIN only *chooses* among schools already configured on this server; it never supplies credentials.
 export function createPinResolver({config,registry,fetcher=fetch,now=Date.now}:{config:Config;registry:SchoolRegistry;fetcher?:typeof fetch;now?:()=>number}):PinResolver{
   // Keys are hashes: a PIN itself is never kept. Wrong PINs have their own map, so guesses cannot push out real schools.
-  const found=new Map<string,{key:string;expires:number;staleUntil:number}>(),rejected=new Map<string,number>();
+  const found=new Map<string,string>(),rejected=new Map<string,number>();
   const pending=new Map<string,Promise<SchoolRuntime>>();
   const room=(map:Map<string,unknown>)=>{if(map.size>=CACHE_MAX)map.delete(map.keys().next().value!);};
   const refuse=()=>new ApiError(400,'SCHOOL_PIN_REJECTED',REJECTED);
@@ -37,24 +35,18 @@ export function createPinResolver({config,registry,fetcher=fetch,now=Date.now}:{
     return project?registry.byProject(project):null;
   }
   async function lookup(pin:string,id:string):Promise<SchoolRuntime>{
-    let runtime:SchoolRuntime|null;
-    try{runtime=await ask(pin);}
-    catch(error){
-      const old=found.get(id),school=old&&old.staleUntil>now()?registry.byKey(old.key):null;
-      if(!old||!school)throw error;
-      old.expires=Math.min(now()+STALE_RETRY_MS,old.staleUntil);return school;
-    }
-    found.delete(id);rejected.delete(id);
+    const runtime=await ask(pin);
+    rejected.delete(id);
     // Unknown PIN and "valid PIN for a school this server does not serve" look the same to the browser.
     if(!runtime){room(rejected);rejected.set(id,now()+REJECTED_MS);throw refuse();}
-    room(found);found.set(id,{key:runtime.school.key,expires:now()+FOUND_MS,staleUntil:now()+FOUND_MS+STALE_MS});
+    room(found);found.set(id,runtime.school.key);
     return runtime;
   }
   return {
     async resolve(pin:string,beforeAsking:()=>Promise<void>=async()=>{}):Promise<SchoolRuntime>{
       const id=digest(pin);
       for(;;){
-        const hit=found.get(id),school=hit&&hit.expires>now()?registry.byKey(hit.key):null;if(school)return school;
+        const school=registry.byKey(found.get(id));if(school)return school;
         if((rejected.get(id)||0)>now())throw refuse();
         const running=pending.get(id);
         if(!running){
