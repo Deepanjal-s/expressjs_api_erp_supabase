@@ -180,11 +180,11 @@ The PIN record's config JSON (Config Manager) can hold an `sso` setting. The app
 
 | Setting | Result |
 |---|---|
-| missing, or `"sso": true` | On: students sign in through this server, for all apps at once. |
-| `"sso": false` | Off for every app. |
-| `"sso": {"levelup": false}` | Off for that app only. App names: `levelup`, `htmlstudio`, `slidestudio`, `librarytracker`. |
+| missing, or `"sso": false` | Off for every app. |
+| `"sso": true` | On for every app: students sign in through this server, once for all apps. |
+| `"sso": {"levelup": true}` | On for that app only. App names: `levelup`, `htmlstudio`, `slidestudio`, `librarytracker`. |
 
-Only the exact value `false` turns it off. With it off, the app signs in directly to the school's own Supabase with the public key from the PIN record.
+Only the exact value `true` turns it on. If this server is down, an app with it on does not switch to direct sign-in. With it off, the app signs in directly to the school's own Supabase with the public key from the PIN record.
 
 - The student fills in the same form, but signs in separately in each app and each browser tab.
 - The school's database still checks the class PIN or password, limits wrong tries and ends sessions (migrations 008 and 009). It also needs the migrations of the apps it uses: 010 and 012 for LevelUp, 013 for Library.
@@ -192,7 +192,8 @@ Only the exact value `false` turns it off. With it off, the app signs in directl
 - LevelUp parent report links need this server.
 - Devices keep the PIN answer with no expiry. A changed setting reaches them only with a new PIN.
 - Turning it off or on changes the student's account key, so the next save of a project that is already open makes a new copy.
-- **Before a live school turns it off:** PIN records must be approved by someone trusted. With it off, a false record could send a student's details to someone else's project.
+- **A school that uses this server needs `"sso": true` in its PIN record before the apps are updated.** Without it, its students sign in directly.
+- **Off is the default, so PIN records must be approved by someone trusted.** With it off, a false record could send a student's details to someone else's project.
 
 ## Frontend integration
 

@@ -5,6 +5,7 @@ import {createStudentSso} from '../client/student-sso.js';
 // storage. Synthetic PINs, keys and students only.
 const PINS='https://pins.example.com/get',SSO='http://localhost:3001',HOUR=3600000;
 const alpha={url:'https://alpha.supabase.co',anonKey:'sb_publishable_alpha'},beta={url:'https://beta.supabase.co',anonKey:'sb_publishable_beta'};
+const alphaOn={...alpha,sso:true},betaOn={...beta,sso:true};
 const jwt=role=>`e30.${Buffer.from(JSON.stringify({role})).toString('base64url')}.sig`;
 const storage=()=>{const data=new Map();return {data,getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,String(v)),removeItem:k=>data.delete(k)};};
 function world(records){
@@ -45,16 +46,16 @@ function world(records){
 const student={admission:'TEST-001',phone:'9000000001',classPin:'100001',pin:'111111'};
 const code=async promise=>{try{await promise;return 'none';}catch(error){return error.code;}};
 
-test('missing or true: the shared server signs in and gets the address; the PIN is looked up once, with no expiry',async()=>{
- for(const sso of [undefined,true,{},{htmlstudio:false},{levelup:true},'false',0,null,[]]){
+test('true, or true for this app: the shared server signs in and gets the address; the PIN is looked up once, with no expiry',async()=>{
+ for(const sso of [true,{levelup:true},{levelup:true,htmlstudio:false}]){
   const w=world({111111:{...alpha,sso}});
   for(let i=0;i<4;i++)assert.equal((await w.client().loginWithClassPin(student)).accountKey,'sso-key',JSON.stringify(sso));
   assert.equal(w.pinCalls(),1);assert.equal(w.schoolCalls(),0);assert.ok(w.calls.filter(c=>c.url.startsWith(SSO)).every(c=>c.body.school===alpha.url&&c.body.pin==='111111'));
  }
 });
 
-test('"sso": false or {"levelup": false}: sign-in, refresh, actions, history and sign-out all go to the school, never to the shared server',async()=>{
- for(const sso of [false,{levelup:false}]){
+test('missing, false or anything but true: sign-in, refresh, actions, history and sign-out all go to the school, never to the shared server',async()=>{
+ for(const sso of [undefined,false,{levelup:false},{htmlstudio:true},{},'true',{levelup:'true'},1,null,[],[true]]){
   const w=world({111111:{...alpha,sso}}),client=w.client(),signed=await client.loginWithClassPin(student);
   assert.deepEqual([signed.student,signed.school,signed.passwords,signed.mustSetPassword],[{name:'Synthetic Student'},{name:'Test School',url:alpha.url},true,true]);
   assert.equal((await w.client().restore()).accountKey,signed.accountKey,'same account after a refresh');
@@ -67,7 +68,7 @@ test('"sso": false or {"levelup": false}: sign-in, refresh, actions, history and
 });
 
 test('per app: the same PIN is on for HTML Studio and off for LevelUp',async()=>{
- const w=world({111111:{...alpha,sso:{levelup:false}}});await w.client('htmlstudio').loginWithClassPin(student);assert.equal(w.schoolCalls(),0);assert.equal(w.ssoCalls(),1);
+ const w=world({111111:{...alpha,sso:{htmlstudio:true}}});await w.client('htmlstudio').loginWithClassPin(student);assert.equal(w.schoolCalls(),0);assert.equal(w.ssoCalls(),1);
  // A page's second client (LevelUp activities inside HTML Studio) follows the sign-in of that page.
  assert.equal((await w.client('levelup').restore()).accountKey,'sso-key');assert.deepEqual(await w.client('levelup').action('activities'),{from:'sso'});
  w.device();w.cookie=false;await w.client('levelup').loginWithClassPin(student);assert.ok(w.schoolCalls()>0);
@@ -96,7 +97,7 @@ test('off: a record with a secret key, no key or a foreign address is refused be
 });
 
 test('a wrong PIN and a failing PIN service are different messages, and neither reaches the shared server or is saved',async()=>{
- const w=world({111111:alpha});assert.equal(await code(w.client().loginWithClassPin({...student,pin:'999999'})),'SCHOOL_PIN_REJECTED');
+ const w=world({111111:alphaOn});assert.equal(await code(w.client().loginWithClassPin({...student,pin:'999999'})),'SCHOOL_PIN_REJECTED');
  w.pinDown=true;assert.equal(await code(w.client().loginWithClassPin(student)),'PIN_SERVICE_UNAVAILABLE');assert.equal(w.ssoCalls(),0);assert.equal(localStorage.data.size,0);
  w.pinDown=false;await w.client().loginWithClassPin(student);w.pinDown=true;await w.client().loginWithClassPin(student);assert.equal(w.ssoCalls(),2,'a known PIN works while the service fails');
 });
@@ -109,7 +110,7 @@ test('what the device keeps: no PIN, phone or password, and the session only in 
 });
 
 test('several PINs on one device: each is looked up once, and changing school ends the first session',async()=>{
- const w=world({111111:{...alpha,sso:false},222222:{...beta,sso:false},333333:alpha}),c=w.client();
+ const w=world({111111:{...alpha,sso:false},222222:{...beta,sso:false},333333:alphaOn}),c=w.client();
  await c.loginWithClassPin(student);await c.loginWithClassPin({...student,pin:' 222222 '});assert.deepEqual([...w.sessions.values()],[beta]);
  await c.loginWithClassPin({...student,pin:'333333'});assert.equal(w.sessions.size,0);assert.equal(c.getSession().accountKey,'sso-key');assert.deepEqual(await c.action('profile'),{from:'sso'});
  await c.loginWithClassPin(student);await c.loginWithClassPin({...student,pin:'222222'});assert.equal(w.pinCalls(),3);
@@ -127,7 +128,7 @@ test('signing out while a direct sign-in is running leaves nobody signed in',asy
 });
 
 test('share links follow the setting of the school in the link',async()=>{
- const w=world({111111:{...alpha,sso:false},222222:beta}),c=w.client('slidestudio');
+ const w=world({111111:{...alpha,sso:false},222222:betaOn}),c=w.client('slidestudio');
  assert.deepEqual(await c.readShared('id','token','111111'),{shared:true});assert.equal(w.ssoCalls(),0);assert.deepEqual(await c.readShared('id','token','222222'),{from:'sso'});
  w.cookie=true;assert.equal((await w.client('slidestudio').restore()).accountKey,'sso-key','opening a link does not change how this device signs in');
  await c.loginWithClassPin(student);assert.equal(await code(c.share('share','id','222222')),'SCHOOL_PIN_MISMATCH');assert.equal((await c.share('share','id','111111')).name,'student_share_action');
@@ -135,9 +136,14 @@ test('share links follow the setting of the school in the link',async()=>{
 
 test('without browser storage: on still works; off says what to do and leaves no open session',async()=>{
  const blocked={getItem(){throw new Error('blocked');},setItem(){throw new Error('blocked');},removeItem(){throw new Error('blocked');}};
- const w=world({111111:alpha,222222:{...beta,sso:false}});globalThis.localStorage=globalThis.sessionStorage=blocked;
+ const w=world({111111:alphaOn,222222:{...beta,sso:false}});globalThis.localStorage=globalThis.sessionStorage=blocked;
  assert.equal((await w.client().loginWithClassPin(student)).accountKey,'sso-key');
  assert.equal(await code(w.client().loginWithClassPin({...student,pin:'222222'})),'STORAGE_BLOCKED');assert.equal(w.sessions.size,0);
+});
+
+test('on, and the shared server is down: an error, and no switch to the school',async()=>{
+ const w=world({111111:alphaOn}),up=w.fetcher;w.fetcher=async(url,init)=>{if(String(url).startsWith(SSO))throw new TypeError('Failed to fetch');return up(url,init);};
+ await assert.rejects(w.client().loginWithClassPin(student));assert.equal(w.schoolCalls(),0);assert.equal(sessionStorage.data.size,0);
 });
 
 test('no PIN (a server for one school): nothing is looked up',async()=>{
