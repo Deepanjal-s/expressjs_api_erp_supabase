@@ -187,7 +187,7 @@ The PIN record's config JSON (Config Manager) can hold an `sso` setting. The app
 Only the exact value `true` turns it on. If this server is down, an app with it on does not switch to direct sign-in. With it off, the app signs in directly to the school's own Supabase with the public key from the PIN record.
 
 - The student fills in the same form, but signs in separately in each app and each browser tab.
-- The school's database still checks the class PIN or password, limits wrong tries and ends sessions (migrations 008 and 009). It also needs the migrations of the apps it uses: 010 and 012 for LevelUp, 013 to 016 for Library.
+- The school's database still checks the class PIN or password, limits wrong tries and ends sessions (migrations 008 and 009). It also needs the migrations of the apps it uses: 010 and 012 for LevelUp, 013 to 017 for Library.
 - The session token is in that tab's `sessionStorage`, where a script bug in the app could read it. The shared server keeps it in a cookie that scripts cannot read, so on is the safer choice.
 - LevelUp parent report links need this server.
 - Devices keep the PIN answer with no expiry. A changed setting reaches them only with a new PIN.
@@ -392,6 +392,21 @@ is a dry run: it gives the same answer as the real run (`false`) and writes noth
 
 The payload, the rules and the answer are described at the top of `sql/016_library_catalog_import.sql`.
 
+**Lending kits and materials (migration 017).** 017 adds `library_item_loans`: item, student, `qty`, `returned_qty`,
+`lost_qty`, `due_at` and `closed_at` (empty while something is still out). Librarians can read it; nobody writes it
+directly. Two functions, for the same people as above (`42501` for everyone else):
+
+- `select public.library_issue_item('<item id>', '<student id>', 2)` lends 2 for 14 days, lowers `on_hand` and returns
+  `{loan_id, item_id, on_hand, qty, due_at, closed}`. Optional: `p_due_at`, `p_note` and `p_request`, an id made by the
+  page: the same request sent again gives the first answer and lends nothing more. An item that is not `returnable` is
+  handed out: no due date, and the loan is closed at once.
+- `select public.library_return_item('<loan id>', 2, 1, 1)` says: 2 were still out, 1 came back, 1 is lost. It returns
+  `{loan_id, item_id, on_hand, left, closed}`. Only what came back goes into `on_hand`. If the first number is no longer
+  right, nothing changes, so the same return sent twice counts once. It also works for archived items and for students
+  who have left.
+
+See `sql/017_library_item_loans.sql`.
+
 **Deploy.**
 1. Apply 013 on each school database after 010/012 (`npm run migrate`, or paste the file into the SQL Editor).
    It is safe to run twice. It does not need 011. It also redefines `public.student_app_action` from 008 with one
@@ -400,6 +415,7 @@ The payload, the rules and the answer are described at the top of `sql/016_libra
    `roll_number` columns on `public.students`.
    Then apply 015 (kits and materials); it needs 013 only.
    Then apply 016 (the catalogue import for admins); it needs 015.
+   Then apply 017 (lending kits and materials); it needs 013, 014 and 015.
 2. Deploy this server. Schools without a database URL need nothing else. Schools with `databaseUrl` also need
    `LIBRARYTRACKER_RPC=library_student_action`, like `LEVELUP_RPC`.
 3. The Library Tracker's production origin is `https://library.technikh.com`. It is in the default origin list;
