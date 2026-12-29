@@ -6,6 +6,7 @@
 --   library_item_loans   qty pieces of one item for one student. returned_qty came back, lost_qty never will; what is
 --                        still out is qty - returned_qty - lost_qty. Open while closed_at is null. An item that is not
 --                        returnable (glue, paper) is handed out: due_at is null and the loan is closed from the start.
+--                        lost_note collects the notes written when pieces were lost or broken.
 --                        request_id is the page's own id for one press of the button, unique per school.
 --   library_item_moves.loan_id (015) now has to be a loan of the same school.
 --
@@ -37,7 +38,8 @@
 --   return sent twice counts once.
 --   p_returned and p_lost: 0 or more, together 1 to p_left. Only the returned ones go back into on_hand, with one
 --   history row (reason return). Lost ones only count on the loan. When nothing is out any more the loan is closed.
---   p_note: as above. Saved in the history row, so it is not kept when nothing came back (only lost ones).
+--   p_note: as above. Saved in the history row when something came back, and added to the loan's lost_note when
+--   something was lost.
 --   Also works for an archived item and for a student who has left. on_hand may not go above 100000.
 --   Returns {loan_id, item_id, on_hand, left, closed}.
 
@@ -69,6 +71,7 @@ create table if not exists public.library_item_loans (
   due_at timestamptz,
   closed_at timestamptz,
   note text check (note is null or length(note)<=300),
+  lost_note text check (lost_note is null or length(lost_note)<=2000),
   request_id uuid,
   issued_by uuid,
   created_at timestamptz not null default now(),
@@ -200,6 +203,7 @@ begin
 
   v_left:=v_left-p_returned-p_lost;
   update public.library_item_loans l set returned_qty=l.returned_qty+p_returned,lost_qty=l.lost_qty+p_lost,
+    lost_note=case when p_lost>0 and v_note is not null then left(concat_ws('; ',l.lost_note,v_note),2000) else l.lost_note end,
     closed_at=case when v_left=0 then now() end where l.id=v_loan.id;
   if p_returned>0 then
     update public.library_items x set on_hand=v_new where x.id=v_item.id;

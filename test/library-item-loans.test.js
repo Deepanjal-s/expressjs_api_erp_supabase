@@ -142,6 +142,18 @@ test('returns in parts: the stock goes up each time and the last one closes the 
   {...base,delta:2,on_hand_after:10,note:null,actor_id:ledgerAdmin}]);
 });
 
+test('the note about lost ones is kept on the loan, also when nothing came back',async()=>{
+ const id=await item('Lenses',20),{loan_id}=await issue(librarian,id,studentA,5,{note:'Workshop'});
+ await giveBack(librarian,loan_id,5,1,0,'All fine');assert.equal((await loan(loan_id)).lost_note,null,'nothing was lost yet');
+ await giveBack(librarian,loan_id,4,0,1,'  Fell down  ');assert.equal((await loan(loan_id)).lost_note,'Fell down');
+ await giveBack(librarian,loan_id,3,1,1,'Not found');await giveBack(librarian,loan_id,1,0,1);
+ const row=await loan(loan_id);assert.deepEqual([row.lost_note,row.note],['Fell down; Not found','Workshop']);assert.ok(row.closed_at);
+ assert.deepEqual((await moves(id)).map(m=>m.note),['Workshop','All fine','Not found']);
+ const long=(await issue(librarian,id,studentB,8)).loan_id;
+ for(let left=8;left>0;left--)await giveBack(librarian,long,left,0,1,'x'.repeat(300));
+ assert.equal((await loan(long)).lost_note.length,2000,'never refused for its length');
+});
+
 test('lost ones only count on the loan: no stock, no history row',async()=>{
  const id=await item('Magnets',10),{loan_id}=await issue(librarian,id,studentA,6);
  assert.deepEqual(await giveBack(librarian,loan_id,6,2,1),{loan_id,item_id:id,on_hand:6,left:3,closed:false},'some back, one lost');

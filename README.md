@@ -393,7 +393,7 @@ is a dry run: it gives the same answer as the real run (`false`) and writes noth
 The payload, the rules and the answer are described at the top of `sql/016_library_catalog_import.sql`.
 
 **Lending kits and materials (migration 017).** 017 adds `library_item_loans`: item, student, `qty`, `returned_qty`,
-`lost_qty`, `due_at` and `closed_at` (empty while something is still out). Librarians can read it; nobody writes it
+`lost_qty`, `due_at` and `closed_at` (empty while something is still out), and `lost_note` with the notes about lost ones. Librarians can read it; nobody writes it
 directly. Two functions, for the same people as above (`42501` for everyone else):
 
 - `select public.library_issue_item('<item id>', '<student id>', 2)` lends 2 for 14 days, lowers `on_hand` and returns
