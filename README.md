@@ -187,7 +187,7 @@ The PIN record's config JSON (Config Manager) can hold an `sso` setting. The app
 Only the exact value `true` turns it on. If this server is down, an app with it on does not switch to direct sign-in. With it off, the app signs in directly to the school's own Supabase with the public key from the PIN record.
 
 - The student fills in the same form, but signs in separately in each app and each browser tab.
-- The school's database still checks the class PIN or password, limits wrong tries and ends sessions (migrations 008 and 009). It also needs the migrations of the apps it uses: 010 and 012 for LevelUp, 013 to 015 for Library.
+- The school's database still checks the class PIN or password, limits wrong tries and ends sessions (migrations 008 and 009). It also needs the migrations of the apps it uses: 010 and 012 for LevelUp, 013 to 016 for Library.
 - The session token is in that tab's `sessionStorage`, where a script bug in the app could read it. The shared server keeps it in a cookie that scripts cannot read, so on is the safer choice.
 - LevelUp parent report links need this server.
 - Devices keep the PIN answer with no expiry. A changed setting reaches them only with a new PIN.
@@ -377,6 +377,21 @@ Two functions, for signed-in users only:
 
 See `sql/015_library_items.sql`.
 
+**Catalogue import (migration 016).** A school admin (`library_is_admin()`) adds a list of books, kits and materials in
+one go. Librarians who are not admins get `42501`. Everything arrives out of stock: books without a copy, kits and
+materials with `on_hand` 0. A `stock` column in the list is ignored. Books, items and stock that are already there never change.
+
+`select public.library_import_catalog('{"rows":[{"row":2,"type":"book","name":"...","author":"...","isbn":"..."}]}'::jsonb, true)`
+is a dry run: it gives the same answer as the real run (`false`) and writes nothing. At most 5000 rows at a time.
+
+- Names are compared without capitals and extra spaces. Kits and materials match on kind and name, archived ones too.
+- A book with an ISBN matches that ISBN, or else the same title and author without an ISBN. A book without an ISBN
+  matches any book with the same title and author. Two ISBNs of one title are two books.
+- The same rules apply inside the list, so importing it twice makes nothing new.
+- Bad rows are skipped and reported with their row number; the other rows go in.
+
+The payload, the rules and the answer are described at the top of `sql/016_library_catalog_import.sql`.
+
 **Deploy.**
 1. Apply 013 on each school database after 010/012 (`npm run migrate`, or paste the file into the SQL Editor).
    It is safe to run twice. It does not need 011. It also redefines `public.student_app_action` from 008 with one
@@ -384,6 +399,7 @@ See `sql/015_library_items.sql`.
    Then apply 014 (the student lookup and count functions for librarians); it needs 013 and the Ledger's `class`, `section` and
    `roll_number` columns on `public.students`.
    Then apply 015 (kits and materials); it needs 013 only.
+   Then apply 016 (the catalogue import for admins); it needs 015.
 2. Deploy this server. Schools without a database URL need nothing else. Schools with `databaseUrl` also need
    `LIBRARYTRACKER_RPC=library_student_action`, like `LEVELUP_RPC`.
 3. The Library Tracker's production origin is `https://library.technikh.com`. It is in the default origin list;
