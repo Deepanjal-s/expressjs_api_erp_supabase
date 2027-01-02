@@ -1,139 +1,225 @@
-// HTML Studio question picker (migration 018) and its Class 8 samples. PGlite, synthetic students only.
+// HTML Studio question picker (migration 018) and its Class 8 questions. PGlite, synthetic students only.
+// PGlite has one connection: students at the same moment are tested in test/question-picker-race.sh on a real PostgreSQL.
 import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import request from 'supertest';
+import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
 import {fixture,school,otherSchool,studentA,studentB,phone} from './fixtures.js';
 const sql=name=>readFile(new URL(`../sql/${name}`,import.meta.url),'utf8');
-const origin='https://htmlstudio.technikh.com',foreign='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
-const TABLES=['studio_questions','studio_question_picks','studio_question_settings'];
-let f,db,seed,samples;
+const origin='https://htmlstudio.technikh.com',P='student_sso_private';
+const studentC='cccccccc-cccc-4ccc-8ccc-cccccccccccc',foreign='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',noSection='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const teacher='10000000-0000-4000-8000-000000000001',otherTeacher='10000000-0000-4000-8000-000000000002',stranger='10000000-0000-4000-8000-000000000003';
+let f,db,samples,round;
+const one=async(query,values=[])=>Object.values((await db.query(query,values)).rows[0])[0];
 const act=async(student,action,payload={},inSchool=school)=>{
  await db.exec('set role technikh_sso_runtime');
- try{return (await db.query('select student_sso_private.studio_question_action($1,$2,$3,$4) r',[inSchool,student,action,JSON.stringify(payload)])).rows[0].r;}finally{await db.exec('reset role');}
+ try{return await one(`select ${P}.studio_question_action($1,$2,$3,$4)`,[inSchool,student,action,JSON.stringify(payload)]);}finally{await db.exec('reset role');}
 };
-const list=student=>act(student,'question_list'),take=(student,...ids)=>act(student,'question_take',{ids}),submit=(student,id,answer)=>act(student,'question_submit',{id,answer});
-const idOf=async ref=>(await db.query('select id from student_sso_private.studio_questions where school_id=$1 and ref=$2',[school,ref])).rows[0].id;
-const settings=(per,max)=>db.query('insert into student_sso_private.studio_question_settings values($1,$2,$3)',[school,per,max]);
-const sorted=ids=>[...ids].sort();
+const staff=async(user,action,payload={})=>{
+ await db.exec('set role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[user]);
+ try{return await one('select public.studio_teacher_questions($1,$2)',[action,JSON.stringify(payload)]);}finally{await db.exec("reset role;select set_config('request.jwt.claim.sub','',false)");}
+};
+const makeRound=(p={})=>one(`select ${P}.create_question_round($1,$2,$3)`,[school,teacher,JSON.stringify({title:'Test',minutes:30,...p})]);
+const list=(student,code=round.access_code)=>act(student,'question_list',{code}),take=(student,ids,code=round.access_code)=>act(student,'question_take',{code,ids});
+const idOf=ref=>one(`select id from ${P}.studio_questions where school_id=$1 and ref=$2`,[school,`c8m5-${ref}`]);
+const enroll=(student,cls,section,year='2026-27')=>db.query("insert into public.student_section_enrollments values($1,$2,$3,$4,$5,null,'active')",[school,student,year,cls,section]);
+const ids=set=>set.questions.map(q=>q.id).sort();
+const families=(questions,n)=>{const seen=new Set();return questions.filter(q=>!seen.has(q.family)&&seen.add(q.family)).slice(0,n).map(q=>q.id);};
 
 before(async()=>{
- f=await fixture({HTMLSTUDIO_RPC:'html_studio_student_action'});db=f.db;
- await db.exec('create table public.student_section_enrollments(school_id uuid,student_id uuid,academic_year text,class text,section text,status text)');
- for(const name of ['004_html_studio_uuid_cloud.sql','008_student_rpc_sessions.sql','018_studio_question_picker.sql','018_studio_question_picker.sql'])await db.exec(await sql(name));
- await db.query("insert into public.students(id,school_id,admission_number,name,phone,phone_e164) values($1,$2,'00900','Synthetic Foreign',$3,$3)",[foreign,otherSchool,phone]);
+ f=await fixture({HTMLSTUDIO_RPC:'html_studio_student_action'},{extensions:{pgcrypto}});db=f.db;
+ await db.exec(`create schema auth;create table auth.users(id uuid primary key);
+  create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+  grant usage on schema auth to anon,authenticated;grant execute on function auth.uid() to anon,authenticated;
+  create table public.users(id uuid primary key,school_id uuid);
+  insert into public.users values('${teacher}','${school}'),('${otherTeacher}','${school}');
+  create function public.ledger_school_id() returns uuid language sql stable as $$select '${school}'::uuid$$;
+  create function public.has_ledger_access() returns boolean language sql stable as $$select false$$;
+  create function public.is_ledger_admin() returns boolean language sql stable as $$select false$$;
+  create table public.student_section_enrollments(school_id uuid,student_id uuid,academic_year text,class text,section text,roll_number text,status text);
+  alter table public.students add column class text,add column section text;`);
+ for(const name of ['004_html_studio_uuid_cloud.sql','008_student_rpc_sessions.sql'])await db.exec(await sql(name));
+ await assert.rejects(db.exec(await sql('018_studio_question_picker.sql')),/Apply 009/);await db.exec('rollback').catch(()=>{});
+ for(const name of ['009_class_pins_passwords.sql','018_studio_question_picker.sql','018_studio_question_picker.sql'])await db.exec(await sql(name));
+ await db.query(`insert into public.students(id,school_id,admission_number,name,phone,phone_e164) values($1,$2,'00125','Synthetic C',$3,$3),($4,$2,'00126','Synthetic D',$3,$3),($5,$6,'00900','Synthetic Foreign',$3,$3)`,[studentC,school,phone,noSection,foreign,otherSchool]);
  const file=await sql('seeds/class-8-comparing-quantities.sql');
  await assert.rejects(db.exec(file),/Put the school id/,'two schools: the seed asks which one');
- seed=file.replace('v_school uuid := null',`v_school uuid := '${school}'`);assert.notEqual(seed,file);
- samples=JSON.parse(file.split('$questions$')[1]);
- await db.exec(seed);await db.exec(seed); // safe to run twice
+ const seed=file.replace('v_school uuid := null',`v_school uuid := '${school}'`);assert.notEqual(seed,file);
+ samples=JSON.parse(file.split('$questions$')[1]);await db.exec(seed);await db.exec(seed); // safe to run twice
 });
 after(()=>f.close());
-beforeEach(()=>db.exec("delete from student_sso_private.studio_question_picks;delete from student_sso_private.studio_question_settings;delete from public.student_section_enrollments;update student_sso_private.studio_questions set active=true"));
+beforeEach(async()=>{
+ await db.exec(`delete from ${P}.studio_question_picks;delete from ${P}.studio_question_sets;delete from ${P}.studio_question_rounds;delete from ${P}.studio_question_settings;
+  delete from public.student_section_enrollments;update ${P}.studio_questions set active=true;update public.students set class=null,section=null`);
+ await enroll(studentA,'8','A');await enroll(studentB,'8','A');await enroll(studentC,'8','B');round=await makeRound();
+});
 
-test('the list is random, complete and never has an answer in it',async()=>{
+test('the list: random order, everything free in the section, never an answer',async()=>{
  const first=await list(studentA),second=await list(studentA);
- assert.equal(first.total,samples.length);assert.equal(first.questions.length,samples.length);assert.equal(first.max_open,5);assert.deepEqual(first.mine,[]);
- assert.notDeepEqual(first.questions.map(q=>q.id),second.questions.map(q=>q.id),'order changes');
- assert.deepEqual(Object.keys(first.questions[0]).sort(),['chapter','class','difficulty','id','question','subject','subtopic','title','topic','type']);
+ assert.equal(first.questions.length,samples.length);assert.equal(first.size,5);assert.equal(first.set,null);assert.equal(first.round,'Test');
+ assert.notDeepEqual(first.questions.map(q=>q.id),second.questions.map(q=>q.id));
+ assert.deepEqual(Object.keys(first.questions[0]).sort(),['chapter','class','difficulty','family','id','question','subject','subtopic','title','topic','type']);
+ assert.doesNotMatch(JSON.stringify(first),new RegExp(`${round.start_otp}|${round.submit_otp}`));
 });
 
-test('a question goes to one student: the second gets the rest of the choice',async()=>{
- const [a,b,c]=(await list(studentA)).questions.map(q=>q.id);
- const mine=await take(studentA,a,b);assert.deepEqual(sorted(mine.taken.map(q=>q.id)),sorted([a,b]));
- assert.ok(mine.taken.every(q=>!('right_answer' in q)&&!('explanation' in q)),'no answer before turning in');
- const other=await take(studentB,b,c);assert.deepEqual(other.taken.map(q=>q.id),[c]);assert.deepEqual(other.unavailable,[b]);
- assert.ok(!(await list(studentB)).questions.some(q=>[a,b,c].includes(q.id)));
- assert.deepEqual(sorted((await take(studentA,a,b)).taken.map(q=>q.id)),sorted([a,b]),'asking again after a lost reply is harmless');
- // The index alone holds the rule, whatever the function does.
- await assert.rejects(db.query('insert into student_sso_private.studio_question_picks(school_id,question_id,student_id) values($1,$2,$3)',[school,a,studentB]),e=>e.code==='23505');
+test('taking: one student per class section, another section can have the same, and no answers or OTPs in the set',async()=>{
+ const [a,b,c]=families((await list(studentA)).questions.filter(q=>q.title!=='Discount first, then GST'),3);
+ const mine=await take(studentA,[a,b]);assert.deepEqual(ids(mine.set),[a,b].sort());assert.ok(!('questions' in mine),'no second list when nothing was taken');
+ assert.ok(mine.set.questions.every(q=>!('right_answer' in q)&&!('explanation' in q)&&!('ref' in q)&&!('correct' in q)));
+ assert.equal(mine.set.start_hash,createHash('sha256').update(`${mine.set.start_salt}:${round.start_otp}`).digest('hex'),'the PC can check the Start OTP itself');
+ assert.doesNotMatch(JSON.stringify(mine),new RegExp(`${round.start_otp}|${round.submit_otp}`));
+ const classmate=await take(studentB,[b,c]);assert.deepEqual(ids(classmate.set),[c]);assert.deepEqual(classmate.unavailable,[b]);
+ assert.ok(classmate.questions.length&&!classmate.questions.some(q=>[a,b,c].includes(q.id)),'a new list comes with it');
+ assert.notEqual(classmate.set.start_salt,mine.set.start_salt);
+ assert.deepEqual(ids((await take(studentC,[a,b,c])).set),[a,b,c].sort(),'8B');
+ assert.deepEqual(ids((await take(studentA,[a,b])).set),[a,b].sort(),'asking again after a lost reply changes nothing');
+ assert.deepEqual(ids((await list(studentA)).set),[a,b].sort(),'the access code brings the set back on any PC');
+ // The database refuses a repeat, whatever a function does.
+ const set=await one(`select id from ${P}.studio_question_sets where student_id=$1`,[studentB]);
+ await assert.rejects(db.query(`insert into ${P}.studio_question_picks(set_id,question_id,school_id,class_key,section_key,place) values($1,$2,$3,'8','a',9)`,[set,a,school]),e=>e.code==='23505');
+ await assert.rejects(db.query(`insert into ${P}.studio_question_picks(set_id,question_id,school_id,class_key,section_key,place) values($1,$2,$3,'8','b',9)`,[set,await idOf('tax-3'),school]),e=>e.code==='23503','a pick cannot claim another section');
 });
 
-test('at most 5 open questions, turning one in makes room, and the setting changes it',async()=>{
- const ids=(await list(studentA)).questions.filter(q=>q.type==='tf').map(q=>q.id);assert.ok(ids.length>=7);
- const r=await take(studentA,...ids.slice(0,7));assert.equal(r.taken.length,5);assert.equal(r.over_limit.length,2);
- await submit(studentA,r.taken[0].id,true);assert.equal((await take(studentA,...r.over_limit)).taken.length,1);
- await settings('school',2);assert.equal((await list(studentB)).max_open,2);
- const free=(await list(studentB)).questions.map(q=>q.id);assert.equal((await take(studentB,...free.slice(0,3))).taken.length,2);
+test('the section comes from the student record, also without an enrolment row and however it is written',async()=>{
+ await db.exec('delete from public.student_section_enrollments');
+ await db.query("update public.students set class='Class 8',section=' a ' where id=$1",[studentA]);await enroll(studentB,'8 ','A');
+ await db.query("update public.students set class='8',section='B' where id=$1",[studentC]);
+ const id=await idOf('ratio-1-v1');
+ assert.equal((await act(studentA,'question_take',{code:round.access_code,ids:[id],class:'8',section:'Z'})).set.questions.length,1,'what the page says about the section is ignored');
+ assert.deepEqual((await take(studentB,[id])).unavailable,[id],'classmates, although one has only the student record');
+ assert.equal((await take(studentC,[id])).set.questions.length,1);
+ assert.deepEqual(await list(noSection),{problem:'no_section'});assert.deepEqual(await take(noSection,[id]),{problem:'no_section'});
 });
 
-test("unique per section: another section may take it, the same section may not",async()=>{
- await db.query("insert into public.student_section_enrollments values($1,$2,'2026-27','8','A','active'),($1,$3,'2026-27','8','B','active')",[school,studentA,studentB]);
- await settings('section',5);const id=await idOf('c8m5-ratio-1');
- assert.equal((await take(studentA,id)).taken.length,1);assert.equal((await take(studentB,id)).taken.length,1);
- await db.exec("delete from student_sso_private.studio_question_picks;update public.student_section_enrollments set section='A'");
- assert.equal((await take(studentA,id)).taken.length,1);assert.deepEqual((await take(studentB,id)).unavailable,[id]);
- assert.ok(!(await list(studentB)).questions.some(q=>q.id===id));
+test('at most 5 in a set, never two variants of one question, and the size can be changed',async()=>{
+ const free=(await list(studentA)).questions,six=families(free,6);
+ const r=await take(studentA,six);assert.equal(r.set.questions.length,5);assert.deepEqual(r.left_out,[six[5]]);
+ const variants=await Promise.all(['tax-1-v1','tax-1-v2'].map(idOf)),b=await take(studentB,variants);
+ assert.equal(b.set.questions.length+b.unavailable.length,1+b.unavailable.length);assert.equal(new Set(b.set.questions.map(q=>q.title)).size,1);
+ assert.ok(!(await list(studentB)).questions.some(q=>q.family==='c8m5-tax-1'));
+ const next=await makeRound({set_size:2});
+ assert.deepEqual((await take(studentB,[await idOf('tax-1-v3')],next.access_code)).left_out.length,1,'also not in a later round');
+ assert.equal((await take(studentB,families((await list(studentB,next.access_code)).questions,3),next.access_code)).set.questions.length,2);
+ await db.query(`insert into ${P}.studio_question_settings values($1,3)`,[school]);assert.equal((await list(studentC)).size,3);
 });
 
-test('answers: each type, wrong shapes, other students, and only the first answer counts',async()=>{
- const [mcq,tf,fib,code]=await Promise.all(['c8m5-ratio-1','c8m5-ratio-3','c8m5-change-2','c8m5-ratio-5'].map(idOf));await take(studentA,mcq,tf,fib,code);
- for(const [id,bad] of [[mcq,'1'],[mcq,4],[mcq,1.5],[tf,1],[tf,null],[fib,['600']],[fib,['600',' ']],[fib,'600'],[code,'<p>'],[code,{html:''}]])
-  await assert.rejects(submit(studentA,id,bad),e=>e.code==='22023',JSON.stringify(bad));
- await assert.rejects(submit(studentB,mcq,1),e=>e.code==='P0002','not your question');
- await assert.rejects(act(studentA,'question_take',{ids:['x']}),e=>e.code==='22023');
- await assert.rejects(act(studentA,'question_take',{ids:{}}),e=>e.code==='22023');
+test('rounds: wrong code, other class or section, chapter, closed, hidden questions, other school',async()=>{
+ assert.deepEqual(await list(studentA,'NOPE'),{problem:'code'});assert.deepEqual(await act(studentA,'question_list'),{problem:'code'});
+ assert.equal((await list(studentA,` ${round.access_code.toLowerCase()} `)).round,'Test','capitals and spaces do not matter');
+ const onlyB=await makeRound({class:'8',section:'b'});assert.deepEqual(await list(studentA,onlyB.access_code),{problem:'wrong_class'});assert.ok((await list(studentC,onlyB.access_code)).questions.length);
+ const other=await makeRound({chapter:'9. Something else'});assert.deepEqual((await list(studentA,other.access_code)).questions,[]);
+ const id=await idOf('tax-3');assert.deepEqual((await take(studentA,[id],other.access_code)).unavailable,[id]);
+ await db.query(`update ${P}.studio_questions set active=false where id=$1`,[id]);assert.deepEqual((await take(studentA,[id])).unavailable,[id]);
+ await take(studentA,[await idOf('tax-2-v1')]);await staff(teacher,'close',{id:round.id});
+ assert.deepEqual(await list(studentB),{problem:'code'});const mine=await list(studentA);assert.equal(mine.set.questions.length,1);assert.deepEqual(mine.questions,[]);
+ assert.deepEqual(await act(foreign,'question_list',{code:round.access_code},otherSchool),{problem:'code'});
+ await assert.rejects(act(foreign,'question_list',{code:round.access_code}),e=>e.code==='42501');
+ for(const bad of [{ids:['x']},{ids:{}},{ids:[]},{}])await assert.rejects(act(studentA,'question_take',{code:round.access_code,...bad}),e=>e.code==='22023');
  await assert.rejects(act(studentA,'nope'),e=>e.code==='22023');
- const wrong=await submit(studentA,mcq,0);assert.equal(wrong.correct,false);assert.equal(wrong.right_answer,1);assert.match(wrong.explanation,/3 : 4/);
- const again=await submit(studentA,mcq,1);assert.equal(again.correct,false);assert.equal(again.answer,0);assert.equal(again.submitted_at,wrong.submitted_at);
- assert.equal((await submit(studentA,tf,true)).correct,true);
- assert.equal((await submit(studentA,fib,[' Rs 600 ','12,600.0'])).correct,true,'spaces, commas and Rs do not matter');
- assert.equal((await submit(studentA,code,{html:'<h1>Hi</h1>',css:'',js:''})).correct,null,'a person looks at code');
- const {mine}=await list(studentA);assert.equal(mine.length,4);assert.ok(mine.every(q=>q.submitted_at&&'explanation' in q));
 });
 
-test('releasing a question keeps the old answer and gives it to someone else',async()=>{
- const id=await idOf('c8m5-ratio-3');await take(studentA,id);await submit(studentA,id,false);
- assert.equal((await db.query('select student_sso_private.release_studio_question($1,$2) n',[school,'c8m5-ratio-3'])).rows[0].n,1);
- assert.equal((await take(studentB,id)).taken.length,1);assert.deepEqual((await list(studentA)).mine,[]);
- assert.equal((await db.query('select count(*)::int n from student_sso_private.studio_question_picks where question_id=$1',[id])).rows[0].n,2);
+test('staff: own rounds only, and a set that is not used can be freed',async()=>{
+ const made=await staff(teacher,'create',{title:'Friday',minutes:20});
+ assert.match(made.access_code,/^[0-9A-F]{6}$/);assert.match(made.start_otp,/^\d{6}$/);assert.match(made.submit_otp,/^\d{6}$/);assert.notEqual(made.start_otp,made.submit_otp);
+ assert.equal((await staff(teacher,'list')).length,2);assert.deepEqual(await staff(otherTeacher,'list'),[]);
+ for(const bad of [{},{title:'x'},{title:'x',minutes:'a'},{title:'x',minutes:20,set_size:0}])await assert.rejects(staff(teacher,'create',bad),/Enter a title/);
+ const id=await idOf('tax-1-v1');await take(studentA,[id]);
+ assert.deepEqual((await staff(teacher,'sets',{id:round.id})).map(s=>[s.admission_number,s.questions]),[['00123',1]]);
+ for(const action of ['sets','close','release'])await assert.rejects(staff(otherTeacher,action,{id:round.id,student:studentA}),/Round not found/);
+ await assert.rejects(staff(stranger,'list'),/not linked to a school/);
+ assert.equal(await staff(teacher,'release',{id:round.id,student:studentA}),true);
+ assert.deepEqual(ids((await take(studentB,[id])).set),[id]);assert.equal((await list(studentA)).set,null);
+ await db.query(`update ${P}.studio_question_sets set uploaded_at=now() where student_id=$1`,[studentB]);
+ await assert.rejects(staff(teacher,'release',{id:round.id,student:studentB}),/was uploaded/);assert.deepEqual(await take(studentB,[id]),{problem:'uploaded'});
+ assert.equal(await one(`select ${P}.release_studio_section($1,'8','a')`,[school]),1);assert.ok((await take(studentA,[id])).set.questions.length);
 });
 
-test('hidden questions, other schools and signed-out roles get nothing',async()=>{
- const id=await idOf('c8m5-ratio-1');await db.query('update student_sso_private.studio_questions set active=false where id=$1',[id]);
- assert.ok(!(await list(studentA)).questions.some(q=>q.id===id));assert.deepEqual((await take(studentA,id)).unavailable,[id]);
- const other=await act(foreign,'question_list',{},otherSchool);assert.equal(other.total,0);
- assert.equal((await act(foreign,'question_take',{ids:[await idOf('c8m5-ratio-2')]},otherSchool)).taken.length,0);
- await assert.rejects(act(foreign,'question_list'),e=>e.code==='42501');
+test('marking: what counts as the same answer, and what does not',async()=>{
+ const same=async(a,b)=>one(`select ${P}.studio_answer_key($1)=${P}.studio_answer_key($2)`,[a,b]);
+ for(const [a,b] of [['25','25%'],['25',' 25 % '],['50','Rs 50'],['50','Rs. 50/-'],['50','₹50'],['50','50.'],['0.5','.5'],['12.5','12.50'],['1200','1,200'],['120000','1,20,000'],['1,200','1200 rupees'],['50','५०'],['50','౫౦'],['Cube',' cube ']])assert.equal(await same(a,b),true,`${a} = ${b}`);
+ for(const [a,b] of [['25','2,5'],['40','4 0'],['75','7,5'],['1200','12,00'],['25','2.5'],['5','-5'],['25','25 30'],['25',''],['1','%']])assert.equal(await same(a,b),false,`${a} <> ${b}`);
+ const right=(ref,answer)=>one(`select ${P}.studio_answer_right(q,$2) from ${P}.studio_questions q where ref=$1 and school_id='${school}'`,[`c8m5-${ref}`,answer===undefined?null:JSON.stringify(answer)]);
+ assert.equal(await right('percent-1-v1',['25%','40 %','75']),true);assert.equal(await right('percent-1-v1',['2,5','4 0','7,5']),false);
+ assert.equal(await right('change-2-v1',['600','12600']),true);
+ for(const odd of [undefined,null,[],['25'],'25',{},['25','40',null],['25','40',['75']]])assert.equal(await right('percent-1-v1',odd),false,JSON.stringify(odd));
+ assert.equal(await right('tax-3',true),true);assert.equal(await right('tax-3','true'),false);assert.equal(await right('ratio-5-v1',{html:'x'}),null,'a person looks at code');
+});
+
+test('a question that a student has keeps its text and answer',async()=>{
+ const load=q=>db.query(`select ${P}.import_studio_questions($1,$2)`,[school,JSON.stringify([q])]),q=samples.find(x=>x.ref==='c8m5-ratio-1-v1');
+ await load({...q,options:q.options.slice(0,4),explanation:q.explanation});await take(studentA,[await idOf('ratio-1-v1')]);
+ for(const change of [{options:['3 : 4','4 : 3'],answer:0},{answer:(q.answer+1)%4},{question:'Other?'},{type:'tf',options:null,answer:true}])await assert.rejects(load({...q,...change}),/already/);
+ await load({...q,topic:'Ratios'});await load(q);
+ await assert.rejects(load({...samples.find(x=>x.type==='fib'),ref:'new',answer:[['1']]}),/do not match/);
+});
+
+test('closed to every API role, except through the functions made for it',async()=>{
  for(const role of ['anon','authenticated','technikh_sso_runtime']){
   await db.exec(`set role ${role}`);
   try{
-   for(const t of TABLES)await assert.rejects(db.query(`select * from student_sso_private.${t}`),/permission denied/,`${role} ${t}`);
-   await assert.rejects(db.query("select student_sso_private.release_studio_question($1,'x')",[school]),/permission denied/);
-   if(role!=='technikh_sso_runtime')await assert.rejects(db.query("select student_sso_private.studio_question_action($1,$2,'question_list','{}')",[school,studentA]),/permission denied/);
+   for(const t of ['questions','question_settings','question_rounds','question_sets','question_picks'])await assert.rejects(db.query(`select * from ${P}.studio_${t}`),/permission denied/,`${role} ${t}`);
+   await assert.rejects(db.query(`select ${P}.release_studio_section($1,'8','A')`,[school]),/permission denied/);
+   await assert.rejects(db.query(`select ${P}.create_question_round($1,null,'{}')`,[school]),/permission denied/);
+   if(role!=='technikh_sso_runtime')await assert.rejects(db.query(`select ${P}.studio_question_action($1,$2,'question_list','{}')`,[school,studentA]),/permission denied/);
+   if(role!=='authenticated')await assert.rejects(db.query("select public.studio_teacher_questions('list')"),/permission denied/);
   }finally{await db.exec('reset role');}
  }
 });
 
-test('the sign-in server passes the three actions on, and projects still work',async()=>{
+test('the sign-in server passes the actions on; a school without 018 gets a clear message; projects still work',async()=>{
  const req=(path,signed)=>{const r=request(f.app).post(path).set('Origin',origin).set('X-Forwarded-Proto','https');
   return signed?r.set('Cookie',signed.headers['set-cookie'][0].split(';')[0]).set('X-CSRF-Token',signed.body.csrfToken):r;};
  const signed=await req('/api/auth/login').send({admission:'00123',phone});assert.equal(signed.status,200);
- const call=(action,payload)=>req('/api/apps/htmlstudio/action',signed).send({action,payload});
- const r=await call('question_list');assert.equal(r.status,200);assert.equal(r.body.data.total,samples.length);
- const id=r.body.data.questions[0].id;assert.equal((await call('question_take',{ids:[id]})).body.data.taken[0].id,id);
- assert.equal((await call('question_submit',{id,answer:{}})).status,400);
+ const call=(action,payload)=>req('/api/apps/htmlstudio/action',signed).send({action,payload}),code=round.access_code;
+ const r=await call('question_list',{code});assert.equal(r.status,200);const id=r.body.data.questions[0].id;
+ assert.equal((await call('question_take',{code,ids:[id]})).body.data.set.questions[0].id,id);
  assert.deepEqual((await call('list')).body.data,[]);assert.equal((await call('question_delete')).status,400);
+ await db.exec(`alter function ${P}.studio_question_action(uuid,uuid,text,jsonb) rename to hidden_action`);
+ try{const missing=await call('question_list',{code});assert.equal(missing.status,503);assert.equal(missing.body.error.code,'APP_NOT_CONFIGURED');}
+ finally{await db.exec(`alter function ${P}.hidden_action(uuid,uuid,text,jsonb) rename to studio_question_action`);}
 });
 
-// Every sample answer again, worked out here and not copied.
-test('the sample answers are right',()=>{
- const ratio=(a,b)=>{let x=a,y=b;while(y)[x,y]=[y,x%y];return `${a/x} : ${b/x}`;},pct=(p,n)=>p*n/100,of=(a,b)=>a/b*100,change=(a,b)=>(b-a)/a*100;
+// Every answer again, calculated from the text that the student reads. Nothing of the script that made them is used.
+test('the answers of all questions are right, and no two questions are the same',()=>{
+ const read=text=>[...text.replace(/(\d),(?=\d)/g,'$1').matchAll(/\d+(?:\.\d+)?/g)].map(m=>Number(m[0]));
+ const reduce=(a,b)=>{for(let i=Math.min(a,b);i>1;i--)if(a%i===0&&b%i===0)return [a/i,b/i];return [a,b];},ratio=r=>r.join(' : ');
  const want={
-  'ratio-1':ratio(45,60),'ratio-2':[10/5*2,15/5*2],'ratio-3':4*15===6*10,'ratio-4':[60/5,60/5*8],
-  'compound-1':ratio(2*4,3*5),'compound-2':[3*8,4*9,...ratio(24,36).split(' : ').map(Number)],'compound-3':ratio(3*5,5*3)==='1 : 1','compound-4':`${3/4*80/5}`,
-  'percent-1':[of(1,4),of(2,5),of(3,4)],'percent-2':`${pct(30,250)}`,'percent-3':of(15,60)===20,'percent-4':[pct(45,40),of(12,40),of(40-18-12,40)],
-  'change-1':`${change(80,100)}%`,'change-2':[pct(5,12000),12000+pct(5,12000)],'change-3':100+10-pct(10,110)===100,'change-5':[240/80*100,240/80*100-240],
-  'profit-1':[460-400,of(60,400)],'profit-2':`${-change(250,225)}%`,'profit-3':false,'profit-4':`Rs ${690/115*100}`,
-  'discount-1':[pct(10,500),500-pct(10,500)],'discount-2':`${-change(1200,1020)}%`,'discount-3':100*.8*.9===70,'discount-5':[600/75*100,600/75*100-600],
-  'tax-1':[pct(12,300),300+pct(12,300)],'tax-2':`Rs ${840/105*100}`,'tax-3':true,'tax-4':[1800,pct(18,1800),1800+pct(18,1800)]};
+  'ratio-1':([a,b])=>ratio(reduce(a,b)),'ratio-2':([a])=>[2*a,3*a],'ratio-3':([a,b,c,d])=>a/b===c/d||Math.abs(a/b-c/d)<1e-12,'ratio-4':([n,cost,,m])=>[cost/n,m*cost/n],
+  'compound-1':([a,b,c,d])=>`${a*c} : ${b*d}`,'compound-2':([a,b,c,d])=>[a*c,b*d,...reduce(a*c,b*d)],'compound-3':([a,b,c,d])=>Math.abs(a/b*(c/d)-1)<1e-12,'compound-4':([a,b,d,m,n])=>m/n*b*d/a,
+  'percent-1':([a,b,c,d,e,g])=>[a/b*100,c/d*100,e/g*100],'percent-2':([p,n])=>p/100*n,'percent-3':([a,b,p])=>Math.abs(a/b-p/100)<1e-12,
+  'percent-4':([n],t)=>{const [total,p,bus,cycle]=read(t.replace(/<[^>]*>|\[blank\d\]/g,' '));assert.equal(total,n);assert.equal(total*p/100+bus+cycle,n);return [total*p/100,bus/n*100,cycle/n*100];},
+  'change-1':([a,b])=>(b/a-1)*100,'change-2':([n,p])=>[n*p/100,n*(1+p/100)],'change-3':([u,d])=>Math.abs((1+u/100)*(1-d/100)-1)<1e-12,'change-5':([p,now])=>[now/(1-p/100),now/(1-p/100)-now],
+  'profit-1':([c,s])=>[s-c,(s/c-1)*100],'profit-2':([c,s])=>(1-s/c)*100,'profit-3':()=>false,'profit-4':([s,p])=>s/(1+p/100),
+  'discount-1':([m,p])=>[m*p/100,m*(1-p/100)],'discount-2':([m,s])=>(1-s/m)*100,'discount-3':([a,b,c])=>Math.abs((1-a/100)*(1-b/100)-(1-c/100))<1e-12,'discount-5':([p,pay])=>[pay/(1-p/100),pay/(1-p/100)-pay],
+  'tax-1':([n,p])=>[n*p/100,n*(1+p/100)],'tax-2':([t,p])=>t/(1+p/100),'tax-3':()=>true,'tax-4':([m,d,g])=>{const net=m*(1-d/100);return [net,net*g/100,net*(1+g/100)];}};
+ const near=(text,value,at)=>assert.ok(Math.abs(read(text)[0]-value)<1e-6,`${at}: ${text} is not ${value}`);let calculated=0;
  for(const q of samples){
-  const key=q.ref.replace('c8m5-','');
-  if(q.type==='code'){assert.ok(!(key in want)&&!('answer' in q),key);continue;}
-  assert.ok(key in want,key);
-  if(q.type==='mcq'){assert.equal(q.options[q.answer],want[key],key);assert.equal(new Set(q.options).size,q.options.length);}
-  else if(q.type==='tf')assert.equal(q.answer,want[key],key);
-  else q.answer.forEach((accepted,i)=>assert.ok(Math.abs(Number(accepted[0])-want[key][i])<1e-9,`${key} gap ${i+1}`));
+  const key=q.family.replace('c8m5-','');
+  if(q.type==='code'){assert.ok(!('answer' in q),key);continue;}
+  const value=want[key](read(q.question),q.template);calculated++;
+  if(q.type==='mcq'){const right=q.options[q.answer];
+   if(typeof value==='string')assert.equal(right,value,q.ref);else near(right,value,q.ref);
+   assert.equal(new Set(q.options).size,4);assert.equal(q.options.filter(o=>typeof value==='string'?o===value:Math.abs(read(o)[0]-value)<1e-6).length,1,`${q.ref}: one right option`);
+  }else if(q.type==='tf')assert.equal(q.answer,value,q.ref);
+  else{assert.equal(q.answer.length,value.length);q.answer.forEach((accepted,i)=>near(accepted[0],value[i],`${q.ref} gap ${i+1}`));}
  }
+ assert.ok(calculated>200);
+ const text=q=>JSON.stringify([q.title.replace(/\s/g,''),q.question,q.template,q.options]);
+ assert.equal(new Set(samples.map(text)).size,samples.length);assert.equal(new Set(samples.map(q=>q.title)).size,samples.length);assert.equal(new Set(samples.map(q=>q.ref)).size,samples.length);
+ const size={};samples.forEach(q=>{size[q.family]=(size[q.family]||0)+1;});assert.equal(Object.values(size).filter(n=>n===8).length,30);
  assert.equal(new Set(samples.map(q=>q.topic)).size,7);assert.equal(new Set(samples.map(q=>q.type)).size,4);assert.equal(new Set(samples.map(q=>q.difficulty)).size,3);
+});
+
+test('40 students of one section take 5 each: 200 different questions, and another section starts with all of them',async()=>{
+ await db.exec(`delete from public.student_section_enrollments`);
+ const student=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
+ for(let n=1;n<=41;n++){
+  await db.query('insert into public.students(id,school_id,admission_number,name,phone,phone_e164) values($1,$2,$3,$4,$5,$5)',[student(n),school,`T${n}`,`Made-up ${n}`,phone]);
+  await enroll(student(n),'8',n>40?'B':'A');
+ }
+ const all=[];
+ for(let n=1;n<=40;n++){const r=await take(student(n),families((await list(student(n))).questions,5));assert.equal(r.set.questions.length,5,`student ${n}`);all.push(...ids(r.set));}
+ assert.equal(all.length,200);assert.equal(new Set(all).size,200);assert.equal((await list(student(41))).questions.length,samples.length);
 });

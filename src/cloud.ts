@@ -9,7 +9,9 @@ export function createCloud({pool,config}:{pool:QueryExecutor;config:Config}):Cl
         ? 'studio_activity_action'
         : app === 'htmlstudio' && action.startsWith('question_') ? 'studio_question_action' : configured;
       // Identifiers come exclusively from validated server configuration, never request input.
-      const {rows}=await pool.query(`select student_sso_private.${name}($1::uuid,$2::uuid,$3::text,$4::jsonb) as data`,[session.schoolId,session.studentId,action,JSON.stringify(payload)]);
+      const {rows}=await pool.query(`select student_sso_private.${name}($1::uuid,$2::uuid,$3::text,$4::jsonb) as data`,[session.schoolId,session.studentId,action,JSON.stringify(payload)])
+        // This school's database does not have the migration for these actions yet.
+        .catch(error=>{throw error?.code==='42883'?new ApiError(503,'APP_NOT_CONFIGURED','Your school has not finished setting up this app. Tell your teacher.'):error;});
       return rows[0].data;
     },
     async share(session:StudentSession,action:string,id:string){

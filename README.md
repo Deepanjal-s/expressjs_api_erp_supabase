@@ -370,26 +370,37 @@ See `sql/014_library_find_students.sql`.
 
 ## HTML Studio question picker (018)
 
-Students pick their own questions in HTML Studio ("Pick questions"). Each question goes to one student: a unique
-index on `student_sso_private.studio_question_picks` decides it, so two students cannot take the same one at the same moment.
-The tables are closed to every API role. Students use three actions of app `htmlstudio` (`question_list`,
-`question_take`, `question_submit`), one call each, with either kind of sign-in. The right answer is sent only after the
-student has turned in an answer, and only the first answer counts. Code is not marked by itself.
+Students pick their own questions in HTML Studio ("Pick questions"). The steps follow LevelUp's two-OTP mode: a teacher
+makes a round with an access code, a Start OTP, a Submit OTP and a number of minutes. With internet, a student signs in,
+enters the access code, sees every question that is still free in the own class section and takes up to 5.
 
-**Deploy.** Apply `sql/018_studio_question_picker.sql` after 008, then deploy this server. It is safe to run twice. If 008 or
+- **One student per question in a class section.** A unique index on school + class + section + question decides it, so
+  two students of 8A never get the same question, also at the same moment. 8B can get the questions of 8A.
+- The class and section come from the signed-in student's record (009's `student_sections`), never from the page.
+- Most questions have number variants (the same `family`). One student never gets two of them.
+- The student gets no right answers and no OTPs, only a salted hash of the Start OTP. That hash is a classroom gate and
+  not strong security: a 6-digit code can be tried out on the PC.
+
+Student actions of app `htmlstudio`: `question_list` and `question_take`, one call each, with either kind of sign-in.
+Staff: `public.studio_teacher_questions(action, p)`, described at the top of the file. The tables are closed to every API role.
+
+**Deploy.** Apply `sql/018_studio_question_picker.sql` after 009, then deploy this server. It is safe to run twice. If 008 or
 013 is ever run again, run 018 again after it, because all three define `public.student_app_action`.
 
-**Samples.** `sql/seeds/class-8-comparing-quantities.sql` adds 32 Maths questions for Class 8, Chapter 5. It is not a
-migration: run it by hand, only where the samples are wanted.
+**Questions.** `sql/seeds/class-8-comparing-quantities.sql` adds 242 Maths questions for Class 8, Chapter 5: 32 questions, 30 of
+them with 8 number variants. It is not a migration: run it by hand, only where the questions are wanted. Change them in
+`make-class-8-comparing-quantities.mjs`, which calculates the answers, and run that script again.
 
-**Settings.** By default a question goes to one student in the whole school, and a student may hold 5 questions that are
-not turned in. To change this for one school, for example to one student per section and 3 questions:
+**In the SQL Editor**, until there is a page for teachers:
 
 ```sql
-insert into student_sso_private.studio_question_settings(school_id, unique_per, max_open)
-  values ('<school id>', 'section', 3)
-  on conflict (school_id) do update set unique_per = excluded.unique_per, max_open = excluded.max_open;
+-- A round for 8 A. The answer has the access code and both OTPs.
+select student_sso_private.create_question_round('<school id>', null, '{"title":"Comparing Quantities","minutes":30,"class":"8","section":"A"}');
+-- Another set size for the school (5 without this row). A round can also have its own "set_size".
+insert into student_sso_private.studio_question_settings values ('<school id>', 3) on conflict (school_id) do update set set_size = excluded.set_size;
+-- All questions free again for a section, for example in a new school year. Old answers stay stored.
+select student_sso_private.release_studio_section('<school id>', '8', 'A');
 ```
 
-To free a question for another student (the old answer stays stored):
-`select student_sso_private.release_studio_question('<school id>', '<ref>');`
+**Tests.** `test/question-picker.test.js`, and `sh test/question-picker-race.sh` (needs Docker): 40 students of 8A, each with two
+open tabs, take 5 questions at the same moment, and then 40 students of 8B.

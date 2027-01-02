@@ -10,10 +10,10 @@ import {createPinResolver,validatePin} from './pin.js';
 // One message for every wrong detail with class PINs and passwords, so it never says which one was wrong.
 const FAILED="Those details didn't work. Check them, or use your class PIN to set a new password.";
 
-// Cloud apps take list/load/save, HTML Studio also the question picker's actions; LevelUp takes its quiz actions (student_sso_private.levelup_student_action).
+// Cloud apps take list/load/save, HTML Studio also the actions of the question picker; LevelUp takes its quiz actions (student_sso_private.levelup_student_action).
 const CLOUD_ACTIONS=['list','load','save'];
 const APP_ACTIONS:Record<string,string[]>={levelup:['profile','open','start','submit','history','review','vote','activities','activity_template','activity_submit','result_report'],
-  htmlstudio:[...CLOUD_ACTIONS,'question_list','question_take','question_submit'],
+  htmlstudio:[...CLOUD_ACTIONS,'question_list','question_take'],
   librarytracker:['catalog','my_loans','my_reservations','reserve','cancel_reservation']};
 export function createApp({config,store,identity,cloud,schools,pins}:{config:Config;store:SessionStore;identity?:Identity;cloud?:Cloud;schools?:SchoolRegistry;pins?:PinResolver}){
   // Single-school callers may pass one identity + cloud; multi-school callers pass a registry of schools.
