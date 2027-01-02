@@ -15,7 +15,7 @@ let f,db,samples,round;
 const one=async(query,values=[])=>Object.values((await db.query(query,values)).rows[0])[0];
 const act=async(student,action,payload={},inSchool=school)=>{
  await db.exec('set role technikh_sso_runtime');
- try{return await one(`select ${P}.studio_question_action($1,$2,$3,$4)`,[inSchool,student,action,JSON.stringify(payload)]);}finally{await db.exec('reset role');}
+ try{return await one(`select ${P}.${action==='question_upload'?'studio_question_upload':'studio_question_action'}($1,$2,$3,$4)`,[inSchool,student,action,JSON.stringify(payload)]);}finally{await db.exec('reset role');}
 };
 const staff=async(user,action,payload={})=>{
  await db.exec('set role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[user]);
@@ -42,7 +42,7 @@ before(async()=>{
   alter table public.students add column class text,add column section text;`);
  for(const name of ['004_html_studio_uuid_cloud.sql','008_student_rpc_sessions.sql'])await db.exec(await sql(name));
  await assert.rejects(db.exec(await sql('018_studio_question_picker.sql')),/Apply 009/);await db.exec('rollback').catch(()=>{});
- for(const name of ['009_class_pins_passwords.sql','018_studio_question_picker.sql','018_studio_question_picker.sql'])await db.exec(await sql(name));
+ for(const name of ['009_class_pins_passwords.sql','018_studio_question_picker.sql','018_studio_question_picker.sql','019_studio_question_upload.sql','019_studio_question_upload.sql'])await db.exec(await sql(name));
  await db.query(`insert into public.students(id,school_id,admission_number,name,phone,phone_e164) values($1,$2,'00125','Synthetic C',$3,$3),($4,$2,'00126','Synthetic D',$3,$3),($5,$6,'00900','Synthetic Foreign',$3,$3)`,[studentC,school,phone,noSection,foreign,otherSchool]);
  const file=await sql('seeds/class-8-comparing-quantities.sql');
  await assert.rejects(db.exec(file),/Put the school id/,'two schools: the seed asks which one');
@@ -179,6 +179,27 @@ test('the sign-in server passes the actions on; a school without 018 gets a clea
  await db.exec(`alter function ${P}.studio_question_action(uuid,uuid,text,jsonb) rename to hidden_action`);
  try{const missing=await call('question_list',{code});assert.equal(missing.status,503);assert.equal(missing.body.error.code,'APP_NOT_CONFIGURED');}
  finally{await db.exec(`alter function ${P}.hidden_action(uuid,uuid,text,jsonb) rename to studio_question_action`);}
+});
+
+test('upload: Submit OTP, all answers once, marks, both times, and a late upload is accepted',async()=>{
+ const wanted=await Promise.all(['ratio-1-v1','tax-3','percent-1-v1','ratio-5-v1','tax-2-v1'].map(idOf)),[mcq,tf,fib,code,empty]=wanted;
+ const {set}=await take(studentA,wanted),start=Date.now()-3*3600e3,times={started_at:new Date(start).toISOString(),finished_at:new Date(start+30*60e3).toISOString()};
+ const right=samples.find(q=>q.ref==='c8m5-ratio-1-v1').answer,answers={[mcq]:right,[tf]:false,[fib]:['25%','40','75'],[code]:{html:'<h1>Hi</h1>',css:'',js:''}};
+ const upload=(student,p={})=>act(student,'question_upload',{set_id:set.id,otp:round.submit_otp,answers,...times,...p});
+ for(const otp of ['000000x',round.start_otp,undefined,null])assert.deepEqual(await upload(studentA,{otp}),{problem:'otp'});
+ assert.equal((await list(studentA)).set.uploaded_at,null,'nothing is saved with a wrong OTP');
+ await assert.rejects(upload(studentB),e=>e.code==='P0002','not the set of this student');
+ for(const bad of [{set_id:'x'},{answers:[]},{started_at:'yesterdayish'},{started_at:null},{finished_at:'2020-01-01T00:00:00Z'}])await assert.rejects(upload(studentA,bad),e=>e.code==='22023',JSON.stringify(bad));
+ const done=(await upload(studentA,{otp:` ${round.submit_otp} `})).set,by=Object.fromEntries(done.questions.map(q=>[q.id,q]));
+ assert.deepEqual(wanted.map(id=>by[id].correct),[true,false,true,null,false]);assert.deepEqual(wanted.map(id=>by[id].answered),[true,true,true,true,false]);
+ assert.equal(by[tf].right_answer,true);assert.match(by[tf].explanation,/customer/);assert.equal(by[code].right_answer,null);
+ const again=(await upload(studentA,{otp:'',answers:{[mcq]:0}})).set;assert.deepEqual({...again,server_now:0},{...done,server_now:0},'sending again changes nothing');
+ const [row]=await (async()=>{await db.exec('set role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[teacher]);try{return await one('select public.studio_question_results($1)',[round.id]);}finally{await db.exec("reset role;select set_config('request.jwt.claim.sub','',false)");}})();
+ assert.equal(row.late_minutes,150);assert.equal(row.right,2);assert.equal(Date.parse(row.started_at),start);assert.ok(Date.parse(row.uploaded_at)>Date.parse(row.finished_at));assert.equal(row.questions[0].right_answer,right);
+ await db.exec('set role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[otherTeacher]);
+ try{await assert.rejects(db.query('select public.studio_question_results($1)',[round.id]),/Round not found/);}finally{await db.exec("reset role;select set_config('request.jwt.claim.sub','',false)");}
+ const b=(await take(studentB,[await idOf('profit-3')])).set;await staff(teacher,'release',{id:round.id,student:studentB});
+ assert.deepEqual(await upload(studentB,{set_id:b.id,answers:{}}),{problem:'released'});
 });
 
 // Every answer again, calculated from the text that the student reads. Nothing of the script that made them is used.
