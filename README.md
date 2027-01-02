@@ -367,3 +367,29 @@ See `sql/014_library_find_students.sql`.
 3. The Library Tracker's production origin is `https://library.technikh.com`. It is in the default origin list;
    where `ALLOWED_ORIGINS` is set (Render), add `,https://library.technikh.com` to it. From `pragament.github.io`
    the session cookie is not sent across sites, so "my loans" only works from the `*.technikh.com` hostname.
+
+## HTML Studio question picker (018)
+
+Students pick their own questions in HTML Studio ("Pick questions"). Each question goes to one student: a unique
+index on `student_sso_private.studio_question_picks` decides it, so two students cannot take the same one at the same moment.
+The tables are closed to every API role. Students use three actions of app `htmlstudio` (`question_list`,
+`question_take`, `question_submit`), one call each, with either kind of sign-in. The right answer is sent only after the
+student has turned in an answer, and only the first answer counts. Code is not marked by itself.
+
+**Deploy.** Apply `sql/018_studio_question_picker.sql` after 008, then deploy this server. It is safe to run twice. If 008 or
+013 is ever run again, run 018 again after it, because all three define `public.student_app_action`.
+
+**Samples.** `sql/seeds/class-8-comparing-quantities.sql` adds 32 Maths questions for Class 8, Chapter 5. It is not a
+migration: run it by hand, only where the samples are wanted.
+
+**Settings.** By default a question goes to one student in the whole school, and a student may hold 5 questions that are
+not turned in. To change this for one school, for example to one student per section and 3 questions:
+
+```sql
+insert into student_sso_private.studio_question_settings(school_id, unique_per, max_open)
+  values ('<school id>', 'section', 3)
+  on conflict (school_id) do update set unique_per = excluded.unique_per, max_open = excluded.max_open;
+```
+
+To free a question for another student (the old answer stays stored):
+`select student_sso_private.release_studio_question('<school id>', '<ref>');`
