@@ -402,5 +402,11 @@ insert into student_sso_private.studio_question_settings values ('<school id>', 
 select student_sso_private.release_studio_section('<school id>', '8', 'A');
 ```
 
+**Answers (019).** The PC checks the Start OTP by itself, and the student answers without internet. With internet again,
+`question_upload` checks the Submit OTP, saves all answers of the set once and returns the marks. Sending again is safe. A late
+upload is accepted: the start and end on the PC and the time of the upload are all saved, and
+`select public.studio_question_results('<round id>')` shows them to the teacher of the round. Apply 019 after 018, and run it
+again whenever 008, 013 or 018 is run again. Code questions are saved but not marked.
+
 **Tests.** `test/question-picker.test.js`, and `sh test/question-picker-race.sh` (needs Docker): 40 students of 8A, each with two
 open tabs, take 5 questions at the same moment, and then 40 students of 8B.

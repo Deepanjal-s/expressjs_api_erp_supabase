@@ -7,6 +7,7 @@ export function createCloud({pool,config}:{pool:QueryExecutor;config:Config}):Cl
       if(!configured)throw new ApiError(503,'APP_NOT_CONFIGURED','Cloud storage for this app is not configured.');
       const name = app === 'levelup' && ['activities','activity_template','activity_submit'].includes(action)
         ? 'studio_activity_action'
+        : app === 'htmlstudio' && action === 'question_upload' ? 'studio_question_upload'
         : app === 'htmlstudio' && action.startsWith('question_') ? 'studio_question_action' : configured;
       // Identifiers come exclusively from validated server configuration, never request input.
       const {rows}=await pool.query(`select student_sso_private.${name}($1::uuid,$2::uuid,$3::text,$4::jsonb) as data`,[session.schoolId,session.studentId,action,JSON.stringify(payload)])
