@@ -195,10 +195,12 @@ test('upload: Submit OTP, all answers once, marks, both times, and a late upload
  assert.deepEqual(wanted.map(id=>by[id].correct),[true,false,true,null,false]);assert.deepEqual(wanted.map(id=>by[id].answered),[true,true,true,true,false]);
  assert.equal(by[tf].right_answer,true);assert.match(by[tf].explanation,/customer/);assert.equal(by[code].right_answer,null);
  const again=(await upload(studentA,{otp:'',answers:{[mcq]:0}})).set;assert.deepEqual({...again,server_now:0},{...done,server_now:0},'sending again changes nothing');
- const [row]=await (async()=>{await db.exec('set role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[teacher]);try{return await one('select public.studio_question_results($1)',[round.id]);}finally{await db.exec("reset role;select set_config('request.jwt.claim.sub','',false)");}})();
+ const teacherResults=async()=>{await db.exec('set role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[teacher]);try{return await one('select public.studio_question_results($1)',[round.id]);}finally{await db.exec("reset role;select set_config('request.jwt.claim.sub','',false)");}};
+ const [row]=await teacherResults();
  assert.equal(row.late_minutes,150);assert.equal(row.right,2);assert.equal(Date.parse(row.started_at),start);assert.ok(Date.parse(row.uploaded_at)>Date.parse(row.finished_at));assert.equal(row.questions[0].right_answer,right);
  await db.exec('set role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[otherTeacher]);
  try{await assert.rejects(db.query('select public.studio_question_results($1)',[round.id]),/Round not found/);}finally{await db.exec("reset role;select set_config('request.jwt.claim.sub','',false)");}
+ await one(`select ${P}.release_studio_section($1,'8','A')`,[school]);assert.equal((await teacherResults()).length,1,'results stay after the section is freed');
  const b=(await take(studentB,[await idOf('profit-3')])).set;await staff(teacher,'release',{id:round.id,student:studentB});
  assert.deepEqual(await upload(studentB,{set_id:b.id,answers:{}}),{problem:'released'});
 });

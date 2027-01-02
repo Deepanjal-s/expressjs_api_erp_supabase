@@ -58,7 +58,7 @@ begin
         'right_answer',q.answer) order by k.place) from student_sso_private.studio_question_picks k
         join student_sso_private.studio_questions q on q.id=k.question_id where k.set_id=x.id)) order by t.name,t.id)
     from student_sso_private.studio_question_sets x join public.students t on t.id=x.student_id
-    where x.round_id=p_round and x.released_at is null),'[]');
+    where x.round_id=p_round and (x.released_at is null or x.uploaded_at is not null)),'[]');
 end $$;
 
 create or replace function public.student_app_action(session_token text,app text,action text,payload jsonb default '{}'::jsonb)
