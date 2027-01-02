@@ -177,7 +177,9 @@ begin
   if r.id is not null and coalesce(to_jsonb(r)->>'source', 'online') = 'online' then
     select jsonb_agg(jsonb_build_object('id', item.value->>'question_bank_id', 'correct_option', b.correct_option,
         'is_correct', student_sso_private.levelup_is_correct(to_jsonb(b), item.value->>'student_answer')) order by item.n),
-      bool_and(item.value->>'student_answer' = coalesce(p_payload->'answers'->>(item.value->>'question_bank_id'), ''))
+      -- the address of an uploaded workbook may differ
+      bool_and(regexp_replace(item.value->>'student_answer', '^\[EXCEL_FILE\] \S* ', '') =
+        regexp_replace(coalesce(p_payload->'answers'->>(item.value->>'question_bank_id'), ''), '^\[EXCEL_FILE\] \S* ', ''))
       into marks, same
       from jsonb_array_elements(r.response_snapshot) with ordinality item(value, n)
       left join public.question_bank b on b.id = (item.value->>'question_bank_id')::uuid;

@@ -110,6 +110,10 @@ test('a late upload of a regular quiz is accepted with all times; a wrong OTP, a
  const otherPc=await act(f,s,'submit',{...upload,answers:{...answers,[Q.mcq]:'A'},...times(5*MIN,MIN)});
  assert.equal(otherPc.same_answers,false);assert.equal(otherPc.score,2);
  assert.equal((await f.row('select count(*)::int n from public.student_responses')).n,3);
+ // An uploaded workbook whose address is another one the second time is still the same answer.
+ await f.db.query("update public.student_results set response_snapshot=jsonb_set(response_snapshot,'{2,student_answer}','\"[EXCEL_FILE] https://x/1 a b.xlsx\"')");
+ const book=(await f.row('select response_snapshot->2->>\'question_bank_id\' id from public.student_results')).id;
+ for(const [answer,same] of [['[EXCEL_FILE]  a b.xlsx',true],['[EXCEL_FILE]  other.xlsx',false]])assert.equal((await act(f,s,'submit',{...upload,answers:{...answers,[book]:answer}})).same_answers,same);
  assert.equal((await f.row('select started_at from public.student_results')).started_at.toISOString(),upload.started_at);
  assert.equal((await act(f,s,'result_report',{result_id:first.result_id})).result.score,2);
 });
