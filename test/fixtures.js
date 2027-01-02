@@ -10,8 +10,8 @@ export const school='11111111-1111-4111-8111-111111111111',otherSchool='22222222
 export const studentA='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',studentB='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 export const phone='+12079460018';
 export const env={NODE_ENV:'production',SSO_PUBLIC_URL:'https://sso.technikh.com',SUPABASE_URL:'https://synthetic.supabase.co',SCHOOL_ID:school,PHONE_DEFAULT_COUNTRY:'US',SESSION_ENCRYPTION_KEY:randomBytes(32).toString('base64'),DATABASE_URL:'postgresql://unused',DATABASE_SSL:'true',TRUST_PROXY_HOPS:'1'};
-export async function fixture(overrides={}){
- const db=new PGlite();
+export async function fixture(overrides={},options={}){
+ const db=new PGlite(options);
  await db.exec(`create role anon;create role authenticated;
  create table public.schools(id uuid primary key);
  create table public.students(id uuid not null unique,school_id uuid not null references public.schools(id),admission_number text primary key,name text not null,phone text,status text not null default 'active',unique(school_id,admission_number));
