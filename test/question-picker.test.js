@@ -134,6 +134,7 @@ test('staff: own rounds only, and a set that is not used can be freed',async()=>
  await db.query(`update ${P}.studio_question_sets set uploaded_at=now() where student_id=$1`,[studentB]);
  await assert.rejects(staff(teacher,'release',{id:round.id,student:studentB}),/was uploaded/);assert.deepEqual(await take(studentB,[id]),{problem:'uploaded'});
  assert.equal(await one(`select ${P}.release_studio_section($1,'8','a')`,[school]),1);assert.ok((await take(studentA,[id])).set.questions.length);
+ assert.equal((await staff(teacher,'sets',{id:round.id})).length,2,'an uploaded set stays in the list after the section is freed');
 });
 
 test('marking: what counts as the same answer, and what does not',async()=>{

@@ -347,7 +347,7 @@ begin
     return student_sso_private.create_question_round(v_school,auth.uid(),p);
   elsif p_action='list' then
     return coalesce((select jsonb_agg(to_jsonb(x)-'school_id'-'teacher_id'||jsonb_build_object(
-        'sets',(select count(*) from student_sso_private.studio_question_sets k where k.round_id=x.id and k.released_at is null),
+        'sets',(select count(*) from student_sso_private.studio_question_sets k where k.round_id=x.id and (k.released_at is null or k.uploaded_at is not null)),
         'uploaded',(select count(*) from student_sso_private.studio_question_sets k where k.round_id=x.id and k.uploaded_at is not null)) order by x.created_at desc)
       from student_sso_private.studio_question_rounds x where x.school_id=v_school and x.teacher_id=auth.uid()),'[]');
   end if;
@@ -368,7 +368,7 @@ begin
     return coalesce((select jsonb_agg(jsonb_build_object('student',t.id,'name',t.name,'admission_number',t.admission_number,
         'questions',(select count(*) from student_sso_private.studio_question_picks k where k.set_id=x.id),'uploaded_at',x.uploaded_at) order by t.name,t.id)
       from student_sso_private.studio_question_sets x join public.students t on t.id=x.student_id
-      where x.round_id=r.id and x.released_at is null),'[]');
+      where x.round_id=r.id and (x.released_at is null or x.uploaded_at is not null)),'[]');
   end if;
   raise exception 'Unknown teacher action.';
 end $$;
